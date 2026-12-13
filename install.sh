@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ==============================================================================
-# ptero-js — Pterodactyl Panel v1.15.2 (Node.js + Java Edition)
+# ptero-js — Generic Node.js & Python server panel
 # Made by Jishnu (JTG STUDIO 2026)
 # GitHub: https://github.com/JishnuTheGamer/ptero-js
 # ==============================================================================
@@ -100,8 +100,8 @@ detect_os() {
     fi
     ARCH="$(uname -m)"
     case "$ARCH" in
-        x86_64|amd64) NODE_ARCH="x64"; JAVA_ARCH="x64" ;;
-        aarch64|arm64) NODE_ARCH="arm64"; JAVA_ARCH="aarch64" ;;
+        x86_64|amd64) NODE_ARCH="x64" ;;
+        aarch64|arm64) NODE_ARCH="arm64" ;;
         *)
             err "Unsupported CPU architecture: $ARCH"
             return 1
@@ -129,25 +129,6 @@ find_node_bin() {
             echo "$candidate"
             return 0
         fi
-    fi
-    return 1
-}
-
-find_java_bin() {
-    local candidate=""
-    for p in \
-        "${APP_DIR}/runtime/java/temurin-21/bin/java" \
-        "${APP_DIR}/runtime/java/temurin-25/bin/java" \
-        "${APP_DIR}/runtime/java/temurin-17/bin/java" \
-        "$(command -v java 2>/dev/null || true)"; do
-        if [[ -n "$p" && -x "$p" ]]; then
-            candidate="$p"
-            break
-        fi
-    done
-    if [[ -n "$candidate" ]]; then
-        echo "$candidate"
-        return 0
     fi
     return 1
 }
@@ -269,9 +250,10 @@ install_system_packages() {
     command -v unzip >/dev/null 2>&1 || missing+=(unzip)
     command -v openssl >/dev/null 2>&1 || missing+=(openssl)
     command -v git >/dev/null 2>&1 || missing+=(git)
+    command -v python3 >/dev/null 2>&1 || missing+=(python3)
 
     if [[ ${#missing[@]} -eq 0 ]]; then
-        ok "Base OS tools present (curl, tar, unzip, openssl, git)."
+        ok "Base OS tools and Python 3 present."
         return 0
     fi
 
@@ -280,13 +262,13 @@ install_system_packages() {
     if command -v apt-get >/dev/null 2>&1; then
         export DEBIAN_FRONTEND=noninteractive
         run_priv apt-get update -qq
-        run_priv apt-get install -y -qq curl ca-certificates tar xz-utils unzip openssl git procps
+        run_priv apt-get install -y -qq curl ca-certificates tar xz-utils unzip openssl git procps python3
     elif command -v dnf >/dev/null 2>&1; then
-        run_priv dnf install -y -q curl ca-certificates tar xz unzip openssl git procps-ng
+        run_priv dnf install -y -q curl ca-certificates tar xz unzip openssl git procps-ng python3
     elif command -v yum >/dev/null 2>&1; then
-        run_priv yum install -y -q curl ca-certificates tar xz unzip openssl git procps-ng
+        run_priv yum install -y -q curl ca-certificates tar xz unzip openssl git procps-ng python3
     elif command -v apk >/dev/null 2>&1; then
-        run_priv apk add --no-cache bash curl ca-certificates tar xz unzip openssl git procps
+        run_priv apk add --no-cache bash curl ca-certificates tar xz unzip openssl git procps python3
     else
         err "Unsupported package manager. Please install: ${missing[*]}"
         return 1
@@ -331,36 +313,6 @@ ensure_node_runtime() {
 
     export_runtime_path
     ok "Installed Node.js $("${target_dir}/bin/node" -v) into ${target_dir}"
-}
-
-ensure_java_runtime() {
-    local existing_java=""
-    existing_java="$(find_java_bin 2>/dev/null || true)"
-    if [[ -n "$existing_java" ]]; then
-        local jver
-        jver="$("$existing_java" -version 2>&1 | head -n1 || true)"
-        ok "Java requirement satisfied: ${jver} (${existing_java})"
-        return 0
-    fi
-
-    detect_os
-    local java_root="${APP_DIR}/runtime/java"
-    local dest="${java_root}/temurin-21"
-    local url="https://api.adoptium.net/v3/binary/latest/21/ga/linux/${JAVA_ARCH}/jre/hotspot/normal/eclipse"
-    local tmp_tgz="/tmp/temurin-21.tar.gz"
-
-    log "Java runtime not found. Installing Eclipse Temurin JRE 21..."
-    mkdir -p "$dest"
-    if curl -fsSL -L "$url" -o "$tmp_tgz"; then
-        tar -xzf "$tmp_tgz" -C "$dest" --strip-components=1
-        rm -f "$tmp_tgz"
-        chmod +x "${dest}/bin/java"
-        ok "Installed Java 21: $("${dest}/bin/java" -version 2>&1 | head -n1)"
-    else
-        rm -f "$tmp_tgz"
-        err "Failed to download Eclipse Temurin JRE 21 automatically."
-        return 1
-    fi
 }
 
 ensure_pm2() {
@@ -473,9 +425,6 @@ set_env_var() {
 configure_sqlite_env() {
     local port="$1"
     local env_file="${APP_DIR}/.env"
-    local java_bin=""
-    java_bin="$(find_java_bin 2>/dev/null || true)"
-
     if [[ ! -f "$env_file" ]]; then
         cp "${APP_DIR}/.env.example" "$env_file"
         local app_key jwt_secret
@@ -491,9 +440,6 @@ configure_sqlite_env() {
     set_env_var "$env_file" "DB_CONNECTION" "sqlite"
     set_env_var "$env_file" "ALLOW_SQLITE_DEV_FALLBACK" "true"
     set_env_var "$env_file" "SQLITE_PATH" "./storage/database.sqlite"
-    if [[ -n "$java_bin" ]]; then
-        set_env_var "$env_file" "DEFAULT_JAVA_PATH" "${java_bin}"
-    fi
     chmod 600 "$env_file"
     ok "Configured lightweight SQLite .env (Port: ${port})."
 }
@@ -637,7 +583,7 @@ action_install() {
     printf "%s║%s  Database     : %-44s %s║%s\n" "${C_CYAN}" "${C_RESET}" "SQLite (Lightweight, Zero DB Setup)" "${C_CYAN}" "${C_RESET}"
     printf "%s║%s  Process Mgr  : %-44s %s║%s\n" "${C_CYAN}" "${C_RESET}" "PM2 (${PM2_APP_NAME})" "${C_CYAN}" "${C_RESET}"
     printf "%s║%s  Admin User   : %-44s %s║%s\n" "${C_CYAN}" "${C_RESET}" "${INPUT_ADMIN_USERNAME} (${INPUT_ADMIN_EMAIL})" "${C_CYAN}" "${C_RESET}"
-    printf "%s║%s  Auto-Check   : %-44s %s║%s\n" "${C_CYAN}" "${C_RESET}" "OS Tools, Node.js >=22, Java 21, PM2" "${C_CYAN}" "${C_RESET}"
+    printf "%s║%s  Auto-Check   : %-44s %s║%s\n" "${C_CYAN}" "${C_RESET}" "OS Tools, Node.js >=22, Python 3, PM2" "${C_CYAN}" "${C_RESET}"
     printf "%s╚══════════════════════════════════════════════════════════════╝%s\n\n" "${C_CYAN}" "${C_RESET}"
 
     if ! confirm_yes_no "Do you want to continue?" "y"; then
@@ -645,23 +591,20 @@ action_install() {
         return 0
     fi
 
-    step "[1/7] Detecting OS & Installing Base Requirements"
+    step "[1/6] Detecting OS & Installing Base Requirements"
     detect_os
     install_system_packages
 
-    step "[2/7] Checking Project Directory"
+    step "[2/6] Checking Project Directory"
     ensure_project_files
 
-    step "[3/7] Checking & Installing Node.js (>= 22 LTS)"
+    step "[3/6] Checking & Installing Node.js (>= 22 LTS)"
     ensure_node_runtime
 
-    step "[4/7] Checking & Installing Java Runtime (Temurin 21)"
-    ensure_java_runtime
-
-    step "[5/7] Checking & Installing PM2"
+    step "[4/6] Checking & Installing PM2"
     ensure_pm2
 
-    step "[6/7] Configuring SQLite, Installing Dependencies & Creating Admin"
+    step "[5/6] Configuring SQLite, Installing Dependencies & Creating Admin"
     configure_sqlite_env "$panel_port"
     install_npm_deps
     local tsx_bin
@@ -671,7 +614,7 @@ action_install() {
     "$tsx_bin" scripts/cli.ts create-admin "$INPUT_ADMIN_EMAIL" "$INPUT_ADMIN_USERNAME" "$INPUT_ADMIN_PASSWORD"
     ok "Administrator account '${INPUT_ADMIN_USERNAME}' is ready."
 
-    step "[7/7] Starting Panel with PM2 & Verifying"
+    step "[6/6] Starting Panel with PM2 & Verifying"
     start_panel_pm2 "$panel_port"
     verify_panel "$panel_port" || true
 
@@ -735,7 +678,7 @@ action_update() {
 
     if [[ "$local_sha" != "N/A" && "$remote_sha" != "N/A" && "$local_sha" == "$remote_sha" ]]; then
         ok "You are already on the latest commit (${local_sha})."
-        if ! confirm_yes_no "Re-sync and verify Node.js, Java, and PM2 anyway?" "n"; then
+        if ! confirm_yes_no "Re-sync and verify Node.js, Python 3, and PM2 anyway?" "n"; then
             return 0
         fi
     else
@@ -781,9 +724,9 @@ action_update() {
     fi
     ok "Latest code pulled from GitHub."
 
-    step "[3/5] Auto-Checking VPS Requirements (Node.js, Java, PM2)"
+    step "[3/5] Auto-Checking VPS Requirements (Node.js, Python 3, PM2)"
     ensure_node_runtime
-    ensure_java_runtime
+    install_system_packages
     ensure_pm2
 
     step "[4/5] Updating Dependencies & Running Database Migrations"
@@ -1196,23 +1139,14 @@ render_main_menu() {
     clear_screen_safe
     export_runtime_path
 
-    local node_badge java_badge pm2_badge panel_badge
-    local nbin jbin pbin pm2_state port_num
+    local node_badge pm2_badge panel_badge
+    local nbin pbin pm2_state port_num
 
     nbin="$(find_node_bin 2>/dev/null || true)"
     if [[ -n "$nbin" ]]; then
         node_badge="${C_GREEN}[OK] $("$nbin" -v 2>/dev/null)${C_RESET}"
     else
         node_badge="${C_RED}[MISSING]${C_RESET}"
-    fi
-
-    jbin="$(find_java_bin 2>/dev/null || true)"
-    if [[ -n "$jbin" ]]; then
-        local jshort
-        jshort="$("$jbin" -version 2>&1 | head -n1 | sed -E 's/.*"([^"]+)".*/\1/' || echo 'ready')"
-        java_badge="${C_GREEN}[OK] ${jshort}${C_RESET}"
-    else
-        java_badge="${C_RED}[MISSING]${C_RESET}"
     fi
 
     pbin="$(find_pm2_bin 2>/dev/null || true)"
@@ -1231,16 +1165,16 @@ render_main_menu() {
     fi
 
     printf "%s╔══════════════════════════════════════════════════════════════╗%s\n" "${C_CYAN}" "${C_RESET}"
-    print_ansi_box_line "    ${C_WHITE}PTERO-JS${C_RESET}  ${C_DIM}•  Pterodactyl v${PANEL_VERSION} (Node.js + Java)${C_RESET}"
+    print_ansi_box_line "    ${C_WHITE}PTERO-JS${C_RESET}  ${C_DIM}•  Pterodactyl v${PANEL_VERSION} (Node.js + Python)${C_RESET}"
     print_ansi_box_line "    ${C_DIM}Made by Jishnu (JTG STUDIO 2026) • Docker/Lightweight VPS${C_RESET}"
     printf "%s╠══════════════════════════════════════════════════════════════╣%s\n" "${C_CYAN}" "${C_RESET}"
     print_ansi_box_line "  ${C_BOLD}Panel :${C_RESET} ${panel_badge}"
-    print_ansi_box_line "  ${C_BOLD}Node  :${C_RESET} ${node_badge}  ${C_BOLD}Java:${C_RESET} ${java_badge}  ${C_BOLD}PM2:${C_RESET} ${pm2_badge}"
+    print_ansi_box_line "  ${C_BOLD}Node  :${C_RESET} ${node_badge}  ${C_BOLD}Python:${C_RESET} $(command -v python3 >/dev/null 2>&1 && python3 --version || echo missing)  ${C_BOLD}PM2:${C_RESET} ${pm2_badge}"
     print_ansi_box_line "  ${C_BOLD}Path  :${C_RESET} ${APP_DIR}"
     printf "%s╠══════════════════════════════════════════════════════════════╣%s\n" "${C_CYAN}" "${C_RESET}"
     print_ansi_box_line ""
     print_ansi_box_line "   ${C_GREEN}[1]${C_RESET}  ${C_WHITE}Panel Install${C_RESET}"
-    print_ansi_box_line "        ${C_DIM}Check/auto-install Node, Java, PM2 • Port 80 • Admin${C_RESET}"
+    print_ansi_box_line "        ${C_DIM}Check/auto-install Node, Python, PM2 • Port 80 • Admin${C_RESET}"
     print_ansi_box_line ""
     print_ansi_box_line "   ${C_BLUE}[2]${C_RESET}  ${C_WHITE}Update Panel${C_RESET}"
     print_ansi_box_line "        ${C_DIM}Check GitHub version, pull update & verify runtimes${C_RESET}"
@@ -1308,7 +1242,7 @@ case "${1:-}" in
         echo "App Dir : ${APP_DIR}"
         echo "Port    : $(get_env_port)"
         echo "Node.js : $(find_node_bin >/dev/null 2>&1 && "$(find_node_bin)" -v || echo 'missing')"
-        echo "Java    : $(find_java_bin >/dev/null 2>&1 && "$(find_java_bin)" -version 2>&1 | head -n1 || echo 'missing')"
+        echo "Python  : $(command -v python3 >/dev/null 2>&1 && python3 --version || echo 'missing')"
         pm2_bin="$(find_pm2_bin 2>/dev/null || true)"
         if [[ -n "$pm2_bin" ]]; then
             "$pm2_bin" status "$PM2_APP_NAME" || true

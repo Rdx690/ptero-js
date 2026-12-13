@@ -5,7 +5,6 @@ import bcrypt from 'bcryptjs';
 import { Request, Response, Router } from 'express';
 import { config } from '../config/index';
 import { db } from '../database/connection';
-import { discoverJavaRuntimes } from '../minecraft/java';
 import { ensureCsrfCookie, getCookieOptions, requireAdmin, sha256Hex } from '../middleware/auth';
 import { processManager } from '../processes/ServerProcessManager';
 import { browserManager } from '../services/browserManager';
@@ -61,7 +60,7 @@ router.get('/', async (req: Request, res: Response) => {
     const serversCnt = await db.queryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM servers');
     const usersCnt = await db.queryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM users');
     const allocCnt = await db.queryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM allocations');
-    const javaRuntimes = await discoverJavaRuntimes();
+    const genericEggs = await db.queryOne<{ cnt: number }>("SELECT COUNT(*) AS cnt FROM eggs WHERE software_type IN ('nodejs', 'python')");
 
     await renderAdmin(req, res, 'index', {
         nodeVersion: process.version,
@@ -71,7 +70,7 @@ router.get('/', async (req: Request, res: Response) => {
             users: usersCnt?.cnt || 0,
             allocations: allocCnt?.cnt || 0,
         },
-        javaRuntimes,
+        genericEggCount: genericEggs?.cnt || 0,
     });
 });
 
@@ -90,8 +89,7 @@ router.get('/settings', async (req: Request, res: Response) => {
     const rows = await db.query<{ key: string; value: string }>('SELECT `key`, value FROM settings');
     const settings: Record<string, string> = {};
     for (const r of rows) settings[r.key] = r.value;
-    const javaRuntimes = await discoverJavaRuntimes();
-    await renderAdmin(req, res, 'settings', { settings, javaRuntimes });
+    await renderAdmin(req, res, 'settings', { settings });
 });
 
 router.post('/settings', async (req: Request, res: Response) => {
@@ -99,7 +97,6 @@ router.post('/settings', async (req: Request, res: Response) => {
     const updates: Record<string, string> = {
         'settings:app:name': String(req.body?.['app:name'] || config.appName).trim(),
         'settings:pterodactyl:auth:2fa_required': String(req.body?.['pterodactyl:auth:2fa_required'] || '0'),
-        'settings:java:default_path': String(req.body?.['java:default_path'] || '').trim(),
         'settings:playit:enabled': playitEnabledVal,
     };
     for (const [k, v] of Object.entries(updates)) {
@@ -574,8 +571,8 @@ router.get('/servers/new', async (req: Request, res: Response) => {
     const freeAllocations = await db.query<any>(
         'SELECT * FROM allocations WHERE node_id = 1 AND server_id IS NULL ORDER BY port ASC'
     );
-    const nests = await db.query<any>('SELECT * FROM nests ORDER BY id ASC');
-    const eggs = await db.query<any>('SELECT * FROM eggs ORDER BY id ASC');
+    const nests = await db.query<any>('SELECT * FROM nests WHERE name = ? ORDER BY id ASC', ['Generic Applications']);
+    const eggs = await db.query<any>("SELECT * FROM eggs WHERE software_type IN ('nodejs', 'python') ORDER BY id ASC");
     await renderAdmin(req, res, 'servers-new', { users, node, freeAllocations, nests, eggs });
 });
 
@@ -593,7 +590,6 @@ router.post('/servers/new', async (req: Request, res: Response) => {
         backup_limit,
         nest_id,
         egg_id,
-        minecraft_version,
         image,
         startup,
         skip_scripts,
@@ -647,7 +643,7 @@ router.post('/servers/new', async (req: Request, res: Response) => {
             Number(nest_id || egg.nest_id),
             egg.id,
             String(startup || egg.startup),
-            String(image || 'java:auto'),
+            String(image || (egg.software_type === 'python' ? 'python:3.12' : 'node:22')),
             parseLimit(allocation_limit, 1),
             parseLimit(database_limit, 0),
             parseLimit(backup_limit, 5),
@@ -661,8 +657,8 @@ router.post('/servers/new', async (req: Request, res: Response) => {
     const eggVars = await db.query<any>('SELECT * FROM egg_variables WHERE egg_id = ?', [egg.id]);
     for (const ev of eggVars) {
         let val = ev.default_value;
-        if (ev.env_variable === 'MINECRAFT_VERSION' && minecraft_version) {
-            val = String(minecraft_version).trim();
+        if (ev.env_variable === 'STARTUP_FILE' && req.body?.startup_file) {
+            val = String(req.body.startup_file).trim();
         }
         await db.execute('INSERT INTO server_variables (server_id, variable_id, variable_value) VALUES (?, ?, ?)', [
             serverId,
@@ -706,7 +702,7 @@ router.get('/servers/view/:id', async (req: Request, res: Response) => {
 });
 
 router.post('/servers/view/:id/update', async (req: Request, res: Response) => {
-    const { name, description, memory, disk, cpu, database_limit, allocation_limit, backup_limit, startup, image } =
+    const { name, description, memory, disk, cpu, database_limit, allocation_limit, backup_limit, startup } =
         req.body || {};
     const parseLimit = (val: unknown, defaultVal: number): number => {
         if (val === undefined || val === null || String(val).trim() === '') return defaultVal;
@@ -714,7 +710,7 @@ router.post('/servers/view/:id/update', async (req: Request, res: Response) => {
         return Number.isFinite(n) && n >= 0 ? Math.floor(n) : defaultVal;
     };
     await db.execute(
-        `UPDATE servers SET name = ?, description = ?, memory = ?, disk = ?, cpu = ?, database_limit = ?, allocation_limit = ?, backup_limit = ?, startup = ?, image = ? WHERE id = ?`,
+        `UPDATE servers SET name = ?, description = ?, memory = ?, disk = ?, cpu = ?, database_limit = ?, allocation_limit = ?, backup_limit = ?, startup = ? WHERE id = ?`,
         [
             String(name).trim(),
             String(description || ''),
@@ -725,7 +721,6 @@ router.post('/servers/view/:id/update', async (req: Request, res: Response) => {
             parseLimit(allocation_limit, 1),
             parseLimit(backup_limit, 5),
             String(startup),
-            String(image || 'java:auto'),
             req.params.id,
         ]
     );

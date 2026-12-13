@@ -22,398 +22,23 @@ export interface EggSeedDefinition {
     }>;
 }
 
-const MINECRAFT_EGGS: EggSeedDefinition[] = [
+const GENERIC_EGGS: EggSeedDefinition[] = [
     {
-        name: 'Paper',
-        softwareType: 'paper',
-        description: 'High performance Spigot fork that aims to fix gameplay and mechanics inconsistencies.',
-        startup: 'java -Xms128M -XX:MaxRAMPercentage=95.0 -Dterminal.jline=false -Dterminal.ansi=false -jar {{SERVER_JARFILE}} nogui',
-        dockerImages: {
-            'Java 26': 'java:26',
-            'Java 25': 'java:25',
-            'Java 21': 'java:21',
-            'Java 17': 'java:17',
-            'Java 11': 'java:11',
-            'Java 8': 'java:8',
-            'Auto Detect': 'java:auto',
-        },
-        configFiles: {
-            'server.properties': {
-                parser: 'properties',
-                find: {
-                    'server-ip': '',
-                    'server-port': '{{server.build.default.port}}',
-                    'query.port': '{{server.build.default.port}}',
-                },
-            },
-        },
-        configStartup: { done: ')! For help, type ' },
-        configStop: 'stop',
+        name: 'Node.js Generic', softwareType: 'nodejs',
+        description: 'Run any Node.js application from your server files with npm or a custom entrypoint.',
+        startup: 'npm start', dockerImages: { 'Node.js 22': 'node:22', 'Node.js 20': 'node:20' },
+        configFiles: {}, configStartup: {}, configStop: 'stop',
         variables: [
-            {
-                name: 'Minecraft Version',
-                description: 'The version of Minecraft to download. Leave at latest for the newest release.',
-                env_variable: 'MINECRAFT_VERSION',
-                default_value: 'latest',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'nullable|string|max:20',
-            },
-            {
-                name: 'Server Jar File',
-                description: 'The name of the server jarfile to run the server with.',
-                env_variable: 'SERVER_JARFILE',
-                default_value: 'server.jar',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'required|regex:/^([\\w\\d._-]+)(\\.jar)$/',
-            },
-            {
-                name: 'Build Number',
-                description: 'The Paper build number to download (or latest).',
-                env_variable: 'BUILD_NUMBER',
-                default_value: 'latest',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'nullable|string|max:20',
-            },
+            { name: 'Startup File', description: 'Node.js entrypoint used by the default npm start script.', env_variable: 'STARTUP_FILE', default_value: 'index.js', user_viewable: true, user_editable: true, rules: 'required|string|max:128' },
         ],
     },
     {
-        name: 'Purpur',
-        softwareType: 'purpur',
-        description: 'Purpur is a drop-in replacement for Paper servers designed for configurability and new gameplay features.',
-        startup: 'java -Xms128M -XX:MaxRAMPercentage=95.0 -Dterminal.jline=false -Dterminal.ansi=false -jar {{SERVER_JARFILE}} nogui',
-        dockerImages: {
-            'Java 26': 'java:26',
-            'Java 25': 'java:25',
-            'Java 21': 'java:21',
-            'Java 17': 'java:17',
-            'Java 8': 'java:8',
-            'Auto Detect': 'java:auto',
-        },
-        configFiles: {
-            'server.properties': {
-                parser: 'properties',
-                find: { 'server-ip': '', 'server-port': '{{server.build.default.port}}' },
-            },
-        },
-        configStartup: { done: ')! For help, type ' },
-        configStop: 'stop',
+        name: 'Python Generic', softwareType: 'python',
+        description: 'Run a Python application from your server files using Python 3.',
+        startup: 'python3 main.py', dockerImages: { 'Python 3.12': 'python:3.12', 'Python 3.11': 'python:3.11' },
+        configFiles: {}, configStartup: {}, configStop: 'stop',
         variables: [
-            {
-                name: 'Minecraft Version',
-                description: 'The version of Minecraft to download (e.g. 1.21.4 or latest).',
-                env_variable: 'MINECRAFT_VERSION',
-                default_value: 'latest',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'nullable|string|max:20',
-            },
-            {
-                name: 'Server Jar File',
-                description: 'The name of the server jarfile to run.',
-                env_variable: 'SERVER_JARFILE',
-                default_value: 'server.jar',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'required|regex:/^([\\w\\d._-]+)(\\.jar)$/',
-            },
-            {
-                name: 'Build Number',
-                description: 'The Purpur build number (or latest).',
-                env_variable: 'BUILD_NUMBER',
-                default_value: 'latest',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'nullable|string|max:20',
-            },
-        ],
-    },
-    {
-        name: 'Vanilla Minecraft',
-        softwareType: 'vanilla',
-        description: 'Official Minecraft: Java Edition server directly from Mojang.',
-        startup: 'java -Xms128M -XX:MaxRAMPercentage=95.0 -jar {{SERVER_JARFILE}} nogui',
-        dockerImages: {
-            'Java 26': 'java:26',
-            'Java 25': 'java:25',
-            'Java 21': 'java:21',
-            'Java 17': 'java:17',
-            'Java 8': 'java:8',
-            'Auto Detect': 'java:auto',
-        },
-        configFiles: {
-            'server.properties': {
-                parser: 'properties',
-                find: { 'server-ip': '', 'server-port': '{{server.build.default.port}}' },
-            },
-        },
-        configStartup: { done: ')! For help, type ' },
-        configStop: 'stop',
-        variables: [
-            {
-                name: 'Minecraft Version',
-                description: 'Official Minecraft version (e.g. 1.21.4 or latest).',
-                env_variable: 'MINECRAFT_VERSION',
-                default_value: 'latest',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'nullable|string|max:20',
-            },
-            {
-                name: 'Server Jar File',
-                description: 'The name of the server jarfile.',
-                env_variable: 'SERVER_JARFILE',
-                default_value: 'server.jar',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'required|regex:/^([\\w\\d._-]+)(\\.jar)$/',
-            },
-        ],
-    },
-    {
-        name: 'Fabric',
-        softwareType: 'fabric',
-        description: 'Lightweight, experimental modding toolchain for Minecraft.',
-        startup: 'java -Xms128M -XX:MaxRAMPercentage=95.0 -jar {{SERVER_JARFILE}} nogui',
-        dockerImages: {
-            'Java 26': 'java:26',
-            'Java 25': 'java:25',
-            'Java 21': 'java:21',
-            'Java 17': 'java:17',
-            'Java 8': 'java:8',
-            'Auto Detect': 'java:auto',
-        },
-        configFiles: {
-            'server.properties': {
-                parser: 'properties',
-                find: { 'server-ip': '', 'server-port': '{{server.build.default.port}}' },
-            },
-        },
-        configStartup: { done: ')! For help, type ' },
-        configStop: 'stop',
-        variables: [
-            {
-                name: 'Minecraft Version',
-                description: 'The Minecraft version for Fabric.',
-                env_variable: 'MINECRAFT_VERSION',
-                default_value: 'latest',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'nullable|string|max:20',
-            },
-            {
-                name: 'Fabric Loader Version',
-                description: 'Fabric Loader version (or latest).',
-                env_variable: 'LOADER_VERSION',
-                default_value: 'latest',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'nullable|string|max:32',
-            },
-            {
-                name: 'Server Jar File',
-                description: 'The name of the Fabric server launcher jar.',
-                env_variable: 'SERVER_JARFILE',
-                default_value: 'fabric-server-launch.jar',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'required|regex:/^([\\w\\d._-]+)(\\.jar)$/',
-            },
-        ],
-    },
-    {
-        name: 'Forge Minecraft',
-        softwareType: 'forge',
-        description: 'Minecraft Forge server modding platform.',
-        startup: 'java -Xms128M -XX:MaxRAMPercentage=95.0 -jar {{SERVER_JARFILE}} nogui',
-        dockerImages: {
-            'Java 26': 'java:26',
-            'Java 25': 'java:25',
-            'Java 21': 'java:21',
-            'Java 17': 'java:17',
-            'Java 8': 'java:8',
-            'Auto Detect': 'java:auto',
-        },
-        configFiles: {
-            'server.properties': {
-                parser: 'properties',
-                find: { 'server-ip': '', 'server-port': '{{server.build.default.port}}' },
-            },
-        },
-        configStartup: { done: ')! For help, type ' },
-        configStop: 'stop',
-        variables: [
-            {
-                name: 'Minecraft Version',
-                description: 'The Minecraft version for Forge (e.g. 1.20.1 or latest).',
-                env_variable: 'MINECRAFT_VERSION',
-                default_value: 'latest',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'nullable|string|max:20',
-            },
-            {
-                name: 'Forge Version',
-                description: 'Specific Forge version or recommended/latest.',
-                env_variable: 'FORGE_VERSION',
-                default_value: 'recommended',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'nullable|string|max:32',
-            },
-            {
-                name: 'Server Jar File',
-                description: 'Server launcher jar or @libraries argfile.',
-                env_variable: 'SERVER_JARFILE',
-                default_value: 'server.jar',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'required|string|max:128',
-            },
-        ],
-    },
-    {
-        name: 'NeoForge',
-        softwareType: 'neoforge',
-        description: 'Modern community fork of Minecraft Forge for Minecraft 1.20.2+.',
-        startup: 'java -Xms128M -XX:MaxRAMPercentage=95.0 -jar {{SERVER_JARFILE}} nogui',
-        dockerImages: {
-            'Java 26': 'java:26',
-            'Java 25': 'java:25',
-            'Java 21': 'java:21',
-            'Java 17': 'java:17',
-            'Auto Detect': 'java:auto',
-        },
-        configFiles: {
-            'server.properties': {
-                parser: 'properties',
-                find: { 'server-ip': '', 'server-port': '{{server.build.default.port}}' },
-            },
-        },
-        configStartup: { done: ')! For help, type ' },
-        configStop: 'stop',
-        variables: [
-            {
-                name: 'Minecraft Version',
-                description: 'Target Minecraft version (1.20.2+ or latest).',
-                env_variable: 'MINECRAFT_VERSION',
-                default_value: 'latest',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'nullable|string|max:20',
-            },
-            {
-                name: 'NeoForge Version',
-                description: 'NeoForge version or latest.',
-                env_variable: 'NEOFORGE_VERSION',
-                default_value: 'latest',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'nullable|string|max:32',
-            },
-            {
-                name: 'Server Jar File',
-                description: 'Server launcher jar or @libraries argfile.',
-                env_variable: 'SERVER_JARFILE',
-                default_value: 'server.jar',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'required|string|max:128',
-            },
-        ],
-    },
-    {
-        name: 'Spigot',
-        softwareType: 'spigot',
-        description: 'Spigot Minecraft server built via official SpigotMC BuildTools.',
-        startup: 'java -Xms128M -XX:MaxRAMPercentage=95.0 -jar {{SERVER_JARFILE}} nogui',
-        dockerImages: {
-            'Java 26': 'java:26',
-            'Java 25': 'java:25',
-            'Java 21': 'java:21',
-            'Java 17': 'java:17',
-            'Java 8': 'java:8',
-            'Auto Detect': 'java:auto',
-        },
-        configFiles: {
-            'server.properties': {
-                parser: 'properties',
-                find: { 'server-ip': '', 'server-port': '{{server.build.default.port}}' },
-            },
-        },
-        configStartup: { done: ')! For help, type ' },
-        configStop: 'stop',
-        variables: [
-            {
-                name: 'Minecraft Version',
-                description: 'Minecraft version to compile via BuildTools (e.g. 1.21.4 or latest).',
-                env_variable: 'MINECRAFT_VERSION',
-                default_value: 'latest',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'nullable|string|max:20',
-            },
-            {
-                name: 'Server Jar File',
-                description: 'The compiled Spigot server jarfile.',
-                env_variable: 'SERVER_JARFILE',
-                default_value: 'spigot.jar',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'required|regex:/^([\\w\\d._-]+)(\\.jar)$/',
-            },
-        ],
-    },
-    {
-        name: 'Folia',
-        softwareType: 'folia',
-        description: 'Multithreaded PaperMC fork adding regionised multithreading to dedicated servers.',
-        startup: 'java -Xms128M -XX:MaxRAMPercentage=95.0 -Dterminal.jline=false -Dterminal.ansi=false -jar {{SERVER_JARFILE}} nogui',
-        dockerImages: {
-            'Java 26': 'java:26',
-            'Java 25': 'java:25',
-            'Java 21': 'java:21',
-            'Java 17': 'java:17',
-            'Auto Detect': 'java:auto',
-        },
-        configFiles: {
-            'server.properties': {
-                parser: 'properties',
-                find: { 'server-ip': '', 'server-port': '{{server.build.default.port}}' },
-            },
-        },
-        configStartup: { done: ')! For help, type ' },
-        configStop: 'stop',
-        variables: [
-            {
-                name: 'Minecraft Version',
-                description: 'Folia compatible Minecraft version (1.19.4+ or latest).',
-                env_variable: 'MINECRAFT_VERSION',
-                default_value: 'latest',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'nullable|string|max:20',
-            },
-            {
-                name: 'Server Jar File',
-                description: 'The name of the Folia server jarfile.',
-                env_variable: 'SERVER_JARFILE',
-                default_value: 'server.jar',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'required|regex:/^([\\w\\d._-]+)(\\.jar)$/',
-            },
-            {
-                name: 'Build Number',
-                description: 'Folia build number (or latest).',
-                env_variable: 'BUILD_NUMBER',
-                default_value: 'latest',
-                user_viewable: true,
-                user_editable: true,
-                rules: 'nullable|string|max:20',
-            },
+            { name: 'Startup File', description: 'Python file executed when the server starts.', env_variable: 'STARTUP_FILE', default_value: 'main.py', user_viewable: true, user_editable: true, rules: 'required|string|max:128' },
         ],
     },
 ];
@@ -443,7 +68,7 @@ export async function runSeeders(): Promise<void> {
             [
                 crypto.randomUUID(),
                 config.localNode.name,
-                'Built-in single-node Java Minecraft engine',
+                'Built-in single-node generic application engine',
                 location.id,
                 config.localNode.fqdn,
                 config.localNode.memoryMb,
@@ -456,31 +81,31 @@ export async function runSeeders(): Promise<void> {
         );
     }
 
-    // 3. Seed default Minecraft port allocations (25565..25575) if none exist
+    // 3. Seed a small range of generic application ports if none exist
     const allocCount = await db.queryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM allocations');
     if (!allocCount || allocCount.cnt === 0) {
-        for (let port = 25565; port <= 25575; port++) {
+        for (let port = 3000; port <= 3010; port++) {
             await db.execute('INSERT INTO allocations (node_id, ip, port, notes) VALUES (1, ?, ?, ?)', [
                 '0.0.0.0',
                 port,
-                port === 25565 ? 'Default Minecraft Port' : null,
+                port === 3000 ? 'Default application port' : null,
             ]);
         }
     }
 
-    // 4. Seed Minecraft Nest & Eggs
-    let nest = await db.queryOne<{ id: number }>('SELECT id FROM nests WHERE name = ?', ['Minecraft']);
+    // 4. Seed Generic Applications Nest & Eggs
+    let nest = await db.queryOne<{ id: number }>('SELECT id FROM nests WHERE name = ?', ['Generic Applications']);
     if (!nest) {
         const res = await db.execute('INSERT INTO nests (uuid, author, name, description) VALUES (?, ?, ?, ?)', [
             crypto.randomUUID(),
             'support@pterodactyl.io',
-            'Minecraft',
-            'Minecraft - the classic game from Mojang. Run Vanilla, Paper, Purpur, Spigot, Fabric, Forge, NeoForge, or Folia.',
+            'Generic Applications',
+            'Generic Node.js and Python application servers.',
         ]);
         nest = { id: res.insertId };
     }
 
-    for (const def of MINECRAFT_EGGS) {
+    for (const def of GENERIC_EGGS) {
         const existingEgg = await db.queryOne<{ id: number; docker_images: string }>(
             'SELECT id, docker_images FROM eggs WHERE nest_id = ? AND software_type = ?',
             [nest.id, def.softwareType]
@@ -516,7 +141,7 @@ export async function runSeeders(): Promise<void> {
                     'parker@pterodactyl.io',
                     def.name,
                     def.description,
-                    JSON.stringify(['eula', 'java_version', 'pid_limit']),
+                    JSON.stringify([]),
                     JSON.stringify(def.dockerImages),
                     JSON.stringify([]),
                     def.startup,

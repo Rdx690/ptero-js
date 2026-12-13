@@ -1,46 +1,37 @@
-# ptero-js — Pterodactyl Panel (Node.js + Java Edition)
+# SOURAJITVFX MULTI-LANGUAGE SERVER SYSTEM
 
-A fast, lightweight, single-process **Node.js + TypeScript** edition of **Pterodactyl Panel v1.15.2**. Designed for **Docker VPS hosts, non-systemd Linux containers, and low-spec servers** — with zero PHP, Nginx, Redis, or Wings setup required.
+A lightweight, single-process Pterodactyl-compatible panel for hosting generic Node.js and Python applications. It includes a modernized admin interface, a local process engine, file manager, console, backups, and SQLite/MySQL support.
 
-> **Based on:** [Pterodactyl Panel v1.15.2](https://pterodactyl.io) ([github.com/pterodactyl/panel](https://github.com/pterodactyl/panel))  
-> **Created by:** **Jishnu (JTG STUDIO 2026)** · [YouTube](https://www.youtube.com/@JishnuTech69) · [Discord](https://discord.gg/VMFTDc3jDQ)
+> Based on the Pterodactyl Panel v1.15.2 project. Licensed under MIT; see [LICENSE](LICENSE).
 
----
+## Runtime templates
 
-## Key Features
+New installations seed two generic application templates:
 
-- **Single-Process & Lightweight** — Runs directly with Node.js + Express + WebSocket (`npm start` / PM2). No `systemd`, PHP, Redis, or nested Docker required.
-- **Classic Pterodactyl UI** — Preserves the familiar v1.15.2 Client React Panel (Console, Files, Backups, Schedules, Startup, Users, Account) and AdminLTE Admin Panel.
-- **Auto Java & Tuned Minecraft Performance** — Automatically manages Java **8, 11, 17, 21, 25, and 26**, applies **G1GC + fast-join network flags**, sets balanced `server.properties` defaults, and logs both `container@pterodactyl~` and `container@JTG STUDIO~` console banners.
-- **Unlimited Large File Uploads (`.part` Resumable)** — Uploads large files part-by-part without `413` size limits. Dropped connections keep `.part` files in File Manager so you can resume anytime from the `...` menu (manual cancel cleans up automatically).
-- **Unlimited (`0`) Resource Mode** — Set RAM, CPU, Disk, Backups, Databases, or Allocations to `0` for `Unlimited` (auto-omits `-Xmx` on launch).
-- **SQLite or MySQL/MariaDB** — Works out-of-the-box with zero-config SQLite or scales with MySQL 8+ / MariaDB 10.6+.
+- **Node.js Generic** — launches `npm start`; the installer creates a minimal `package.json` and `index.js` starter when needed.
+- **Python Generic** — launches `python3 main.py`; a minimal `main.py` starter is created when needed.
 
----
+Use File Manager or upload tooling to add your application files. Set the startup file and command when creating a server. Commands are tokenized and launched without a shell; generic startup is restricted to Node/npm-compatible or Python executables. The panel passes egg variables and the assigned `SERVER_PORT` to the child process.
 
-## Quick Start
+Legacy Minecraft eggs and Java support are no longer seeded or offered for new server creation. Existing database rows and server folders are intentionally preserved rather than destructively removed; existing legacy servers may still depend on Java-specific code.
 
-Run the interactive installer on Linux / Docker VPS:
+## Upstream Pterodactyl runtime eggs
+
+This repository also includes seven importable PTDL_v2 eggs for Node.js, Python, Bun, Deno, TypeScript, Java, and PHP. They target an existing upstream Pterodactyl Panel + Wings + Docker deployment; the repository's local process engine does not run those eggs. See the [SOURAJITVFX egg import and operations guide](docs/SOURAJITVFX_MULTI_LANGUAGE_EGG_GUIDE.md) and the generated JSON files under `eggs/sourajitvfx/json/`.
+
+## Quick start
+
+On a Linux VPS or compatible container:
 
 ```bash
-git clone https://github.com/JishnuTheGamer/ptero-js
+git clone https://github.com/Rdx690/ptero-js.git
 cd ptero-js
 bash install.sh
 ```
 
-The installer sets up **Node.js 22+**, **Temurin Java 21**, **PM2**, configures SQLite + `.env`, creates your Admin user, and starts the panel.
+The installer sets up Node.js 22+, Python 3, PM2, SQLite, the panel dependencies, and an administrator account.
 
-### Installer Shortcuts
-
-| Command | Action |
-|---|---|
-| `bash install.sh` | Open interactive menu (Install, Update, Create Admin, Uninstall, Cloudflare PM2) |
-| `bash install.sh cloudflare` | Install `cloudflared` and manage Cloudflare Tunnel via PM2 (Quick or Token) |
-| `bash install.sh status` | Show panel, Node.js, Java, and PM2 status |
-| `bash install.sh start` / `stop` / `restart` | Control the background PM2 service |
-| `bash install.sh version` | Display installed version |
-
-### Manual / Development Run
+For development:
 
 ```bash
 npm install
@@ -49,64 +40,31 @@ npx tsx scripts/cli.ts seed
 npm run dev
 ```
 
----
+## Installer shortcuts
 
-## Supported Software & Java
-
-**Minecraft Software**
-
-| Software | Upstream Source |
+| Command | Action |
 |---|---|
-| **Paper** & **Folia** | PaperMC API (SHA-256 verified) |
-| **Purpur** | PurpurMC API (MD5 verified) |
-| **Vanilla** | Mojang Manifest (SHA-1 verified) |
-| **Fabric** | Fabric Meta API |
-| **Forge** & **NeoForge** | Official `--installServer` |
-| **Spigot** | Official `BuildTools.jar` |
+| `bash install.sh` | Interactive install/update/admin menu |
+| `bash install.sh status` | Show panel, Node.js, Python 3, and PM2 status |
+| `bash install.sh start` / `stop` / `restart` | Control the panel service |
 
-**Java Version Mapping**
-
-| Minecraft Version | Java Runtime |
-|---|---|
-| `1.20.5 – 1.21+` / `26.x` | Java 21 / 25 / 26 |
-| `1.18 – 1.20.4` | Java 17 |
-| `1.17.x` | Java 16+ |
-| `1.8 – 1.16.5` | Java 8 / 11 |
-
----
-
-## CLI Commands
+## CLI
 
 ```bash
-npx tsx scripts/cli.ts migrate                               # Run DB migrations
-npx tsx scripts/cli.ts seed                                  # Seed default nests, eggs & node
-npx tsx scripts/cli.ts create-admin <email> <user> <pass>    # Create or update admin user
-npx tsx scripts/cli.ts java-check                            # List detected Java runtimes
-npx tsx scripts/cli.ts java-install <8|11|17|21|25>          # Download Temurin Java runtime
-npx tsx scripts/cli.ts db-backup                             # Export SQL database backup
-npx tsx scripts/cli.ts db-restore <path-to-sql>              # Restore database backup
+npx tsx scripts/cli.ts migrate
+npx tsx scripts/cli.ts seed
+npx tsx scripts/cli.ts create-admin <email> <user> <pass>
+npx tsx scripts/cli.ts db-backup
+npx tsx scripts/cli.ts db-restore <path-to-sql>
 ```
 
----
-
-## Project Structure
+## Project structure
 
 ```text
-├── backend/     # Express APIs, WebSocket console, SQLite/MySQL DB, Java & file engine
-├── frontend/    # Pterodactyl v1.15.2 React SPA & AdminLTE static assets
-├── scripts/     # Admin, DB, and Java CLI utilities
-├── docs/        # Additional guides (MIGRATION.md, TESTING.md)
-├── server.ts    # Main application entry point
-└── install.sh   # Interactive Linux/VPS installer & updater
+backend/     Express APIs, WebSocket console, database, generic process engine
+frontend/    Pterodactyl-compatible client assets and themes
+scripts/     Admin, database, and service utilities
+registry/    Theme and extension catalog
+server.ts    Application entry point
+install.sh   Linux/VPS installer and updater
 ```
-
-More docs: [Migration Guide](docs/MIGRATION.md) · [Testing Guide](docs/TESTING.md)
-
----
-
-## License & Credits
-
-- Licensed under the **[MIT License](LICENSE)**.
-- Built on **[Pterodactyl Panel v1.15.2](https://pterodactyl.io)** (Copyright © 2015–2021 Dane Everitt and contributors).
-- **Node.js + Java Edition** by **Jishnu (JTG STUDIO 2026)** — [YouTube](https://www.youtube.com/@JishnuTech69) · [Discord](https://discord.gg/VMFTDc3jDQ)
-

@@ -4,7 +4,6 @@ import { db } from '../backend/src/database/connection';
 import { backupDatabase, restoreDatabase } from '../backend/src/database/backup';
 import { runMigrations } from '../backend/src/database/migrate';
 import { runSeeders } from '../backend/src/database/seed';
-import { discoverJavaRuntimes, installTemurinJava } from '../backend/src/minecraft/java';
 
 async function main() {
     const [, , cmd, ...args] = process.argv;
@@ -31,18 +30,6 @@ async function main() {
                 if (!args[0]) throw new Error('Usage: cli.ts db-restore <backup-file>');
                 await restoreDatabase(args[0]);
                 console.log('Database restored from:', args[0]);
-                break;
-            }
-            case 'java-check': {
-                const runtimes = await discoverJavaRuntimes();
-                console.log(JSON.stringify(runtimes, null, 2));
-                break;
-            }
-            case 'java-install': {
-                const ver = Number(args[0] || 21) as 8 | 11 | 17 | 21 | 25;
-                if (![8, 11, 17, 21, 25].includes(ver)) throw new Error('Supported Java versions: 8, 11, 17, 21, 25');
-                const rt = await installTemurinJava(ver, (m) => console.log(m));
-                console.log('Installed:', rt);
                 break;
             }
             case 'create-admin': {
@@ -73,7 +60,7 @@ async function main() {
             }
             default:
                 console.error(
-                    'Usage: tsx scripts/cli.ts <migrate|seed|db-backup|db-restore|java-check|java-install|create-admin>'
+                    'Usage: tsx scripts/cli.ts <migrate|seed|db-backup|db-restore|create-admin>'
                 );
                 process.exitCode = 1;
         }

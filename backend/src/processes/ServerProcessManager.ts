@@ -7,7 +7,7 @@ import { db } from '../database/connection';
 import { ensureJavaRuntime } from '../minecraft/java';
 import { installMinecraftServer, SupportedSoftware, writeEulaFile, writeServerProperties } from '../minecraft/software';
 import { logger } from '../utils/logger';
-import { buildSafeServerJavaArgs } from '../utils/startup';
+import { buildSafeServerJavaArgs, parseCommandArgs, renderStartupCommand } from '../utils/startup';
 
 export type ServerPowerState = 'offline' | 'starting' | 'running' | 'stopping';
 
@@ -342,39 +342,43 @@ class ServerProcessManager {
         const { server, envMap } = await this.loadServerContext(serverId);
         const managed = this.getOrCreateManaged(server.id, server.uuid, server.memory);
         const serverDir = this.getServerDir(server.uuid);
-
         await db.execute("UPDATE servers SET status = 'installing' WHERE id = ?", [server.id]);
         this.emit(server.uuid, 'install started', '');
-
         try {
-            const software = (server.software_type || 'paper') as SupportedSoftware;
-            const mcVersion = envMap.MINECRAFT_VERSION || 'latest';
-            const jarFile = envMap.SERVER_JARFILE || 'server.jar';
-
-            const { installedMcVersion } = await installMinecraftServer({
-                serverDir,
-                software,
-                mcVersion,
-                jarFile,
-                buildNumber: envMap.BUILD_NUMBER,
-                loaderVersion: envMap.LOADER_VERSION,
-                forgeVersion: envMap.FORGE_VERSION,
-                neoforgeVersion: envMap.NEOFORGE_VERSION,
-                serverPort: server.primary_port || 25565,
-                serverName: server.name,
-                acceptEula: true,
-                onLog: (line) => this.appendLog(server.uuid, managed, line, 'install output'),
-            });
-
-            try {
+            const type = String(server.software_type || '').toLowerCase();
+            if (type === 'nodejs' || type === 'python') {
+                const startupFile = String(envMap.STARTUP_FILE || (type === 'nodejs' ? 'index.js' : 'main.py'));
+                if (!/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(startupFile) || startupFile.split('/').includes('..')) {
+                    throw new Error('Startup file must be a safe relative path inside the server directory.');
+                }
+                fs.mkdirSync(path.dirname(path.join(serverDir, startupFile)), { recursive: true });
+                const entry = path.join(serverDir, startupFile);
+                if (!fs.existsSync(entry)) {
+                    fs.writeFileSync(entry, type === 'nodejs'
+                        ? "const http = require('node:http');\nconst port = Number(process.env.SERVER_PORT || 3000);\nhttp.createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('Node.js app is ready\\n'); }).listen(port, '0.0.0.0', () => console.log(`Node.js app listening on ${port}`));\n"
+                        : "from http.server import BaseHTTPRequestHandler, HTTPServer\nimport os\nclass Handler(BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200)\n        self.send_header('Content-Type', 'text/plain; charset=utf-8')\n        self.end_headers()\n        self.wfile.write(b'Python app is ready\\n')\nport = int(os.environ.get('SERVER_PORT', '3000'))\nprint(f'Python app listening on {port}')\nHTTPServer(('0.0.0.0', port), Handler).serve_forever()\n");
+                }
+                if (type === 'nodejs') {
+                    const packagePath = path.join(serverDir, 'package.json');
+                    if (!fs.existsSync(packagePath)) {
+                        fs.writeFileSync(packagePath, JSON.stringify({ name: 'pterodactyl-app', version: '1.0.0', private: true, scripts: { start: `node ${startupFile}` } }, null, 2) + '\n');
+                    }
+                }
+                this.appendLog(server.uuid, managed, `${type === 'nodejs' ? 'Node.js' : 'Python'} application files are ready.`, 'install output');
+            } else {
+                const software = (server.software_type || 'paper') as SupportedSoftware;
+                const mcVersion = envMap.MINECRAFT_VERSION || 'latest';
+                const jarFile = envMap.SERVER_JARFILE || 'server.jar';
+                const { installedMcVersion } = await installMinecraftServer({
+                    serverDir, software, mcVersion, jarFile, buildNumber: envMap.BUILD_NUMBER,
+                    loaderVersion: envMap.LOADER_VERSION, forgeVersion: envMap.FORGE_VERSION,
+                    neoforgeVersion: envMap.NEOFORGE_VERSION, serverPort: server.primary_port || 25565,
+                    serverName: server.name, acceptEula: true,
+                    onLog: (line) => this.appendLog(server.uuid, managed, line, 'install output'),
+                });
                 fs.writeFileSync(path.join(serverDir, '.mc-version'), installedMcVersion + '\n');
-            } catch {
-                // ignore
             }
-
-            await db.execute('UPDATE servers SET status = NULL, installed_at = CURRENT_TIMESTAMP WHERE id = ?', [
-                server.id,
-            ]);
+            await db.execute('UPDATE servers SET status = NULL, installed_at = CURRENT_TIMESTAMP WHERE id = ?', [server.id]);
             this.emit(server.uuid, 'install completed', '');
         } catch (err) {
             const msg = `Installation failed: ${(err as Error).message}`;
@@ -445,59 +449,63 @@ class ServerProcessManager {
         }
 
         const serverDir = this.getServerDir(server.uuid);
-        let mcVersion = envMap.MINECRAFT_VERSION || 'latest';
-        if (mcVersion === 'latest' && fs.existsSync(path.join(serverDir, '.mc-version'))) {
-            const detected = fs.readFileSync(path.join(serverDir, '.mc-version'), 'utf8').trim();
-            if (detected) mcVersion = detected;
-        }
-        const jarFile = envMap.SERVER_JARFILE || 'server.jar';
-
-        const javaCheck = await ensureJavaRuntime(
-            {
-                requestedImage: server.image,
-                mcVersion,
-                overridePath: server.java_path || undefined,
+        const softwareType = String(server.software_type || '').toLowerCase();
+        const isGeneric = softwareType === 'nodejs' || softwareType === 'python';
+        const vars = {
+            ...envMap,
+            SERVER_MEMORY: server.memory,
+            SERVER_IP: server.primary_ip || '0.0.0.0',
+            SERVER_PORT: server.primary_port || 0,
+        };
+        let executable: string;
+        let launchArgs: string[];
+        if (isGeneric) {
+            if (softwareType === 'nodejs') {
+                executable = process.env.NODE_BINARY || 'node';
+                const startFile = String(envMap.STARTUP_FILE || 'index.js');
+                const packagePath = path.join(serverDir, 'package.json');
+                if (!fs.existsSync(packagePath)) await this.installServer(serverId);
+                const rendered = renderStartupCommand(server.startup || 'npm start', vars);
+                launchArgs = parseCommandArgs(rendered);
+                if (!launchArgs.length) throw new Error('Startup command is empty.');
+                executable = launchArgs.shift()!;
+                if (!['node', 'npm', 'npm.cmd', 'pnpm', 'yarn'].includes(path.basename(executable))) throw new Error('Node.js startup must use node, npm, pnpm, or yarn.');
+                if (!fs.existsSync(path.join(serverDir, startFile)) && !fs.existsSync(path.join(serverDir, 'package.json'))) {
+                    throw new Error(`Startup file not found: ${startFile}`);
+                }
+            } else {
+                executable = process.env.PYTHON_BINARY || 'python3';
+                const rendered = renderStartupCommand(server.startup || 'python3 main.py', vars);
+                launchArgs = parseCommandArgs(rendered);
+                if (!launchArgs.length) throw new Error('Startup command is empty.');
+                executable = launchArgs.shift()!;
+                if (!['python', 'python3', 'python3.11', 'python3.12'].includes(path.basename(executable))) throw new Error('Python startup must use python or python3.');
+                if (!fs.existsSync(path.join(serverDir, String(envMap.STARTUP_FILE || 'main.py')))) await this.installServer(serverId);
+            }
+        } else {
+            let mcVersion = envMap.MINECRAFT_VERSION || 'latest';
+            if (mcVersion === 'latest' && fs.existsSync(path.join(serverDir, '.mc-version'))) {
+                const detected = fs.readFileSync(path.join(serverDir, '.mc-version'), 'utf8').trim();
+                if (detected) mcVersion = detected;
+            }
+            const jarFile = envMap.SERVER_JARFILE || 'server.jar';
+            const javaCheck = await ensureJavaRuntime({
+                requestedImage: server.image, mcVersion, overridePath: server.java_path || undefined,
                 defaultPath: defaultJavaSetting?.value || config.defaultJavaPath || undefined,
-            },
-            (msg) => this.appendLog(server.uuid, managed, msg, 'daemon message')
-        );
-
-        if (!javaCheck.runtime || !javaCheck.compatible) {
-            const errMsg = javaCheck.reason || `Compatible Java (${javaCheck.requiredMajor}+) is required.`;
-            this.appendLog(server.uuid, managed, errMsg, 'daemon error');
-            throw new Error(errMsg);
+            }, (msg) => this.appendLog(server.uuid, managed, msg, 'daemon message'));
+            if (!javaCheck.runtime || !javaCheck.compatible) {
+                const errMsg = javaCheck.reason || `Compatible Java (${javaCheck.requiredMajor}+) is required.`;
+                this.appendLog(server.uuid, managed, errMsg, 'daemon error');
+                throw new Error(errMsg);
+            }
+            writeServerProperties(serverDir, server.primary_port || 25565, server.name);
+            if (!fs.existsSync(path.join(serverDir, 'eula.txt'))) writeEulaFile(serverDir, true);
+            const jarPath = path.join(serverDir, jarFile);
+            if (!jarFile.startsWith('@') && !fs.existsSync(jarPath)) await this.installServer(serverId);
+            executable = javaCheck.runtime.path;
+            launchArgs = buildSafeServerJavaArgs(server.startup, vars, Number(server.memory || 0), { disableJline: true });
+            this.appendLog(server.uuid, managed, `Starting Minecraft server using ${javaCheck.runtime.path} (Java ${javaCheck.runtime.rawVersion})`, 'daemon message');
         }
-
-        // Ensure server.properties & eula.txt match allocation & EULA
-        writeServerProperties(serverDir, server.primary_port || 25565, server.name);
-        if (!fs.existsSync(path.join(serverDir, 'eula.txt'))) {
-            writeEulaFile(serverDir, true);
-        }
-
-        // Auto-install server software if JAR does not exist yet
-        const jarPath = path.join(serverDir, jarFile);
-        if (!jarFile.startsWith('@') && !fs.existsSync(jarPath)) {
-            this.appendLog(
-                server.uuid,
-                managed,
-                `Server JAR "${jarFile}" missing — running automatic ${server.software_type} installer...`,
-                'daemon message'
-            );
-            await this.installServer(serverId);
-        }
-
-        // Build safe Java arguments without shell execution; cap heap safely and disable JLine/ANSI for piped stdin
-        const jvmArgs = buildSafeServerJavaArgs(
-            server.startup,
-            {
-                ...envMap,
-                SERVER_MEMORY: server.memory,
-                SERVER_IP: server.primary_ip || '0.0.0.0',
-                SERVER_PORT: server.primary_port || 25565,
-            },
-            Number(server.memory || 0),
-            { disableJline: true }
-        );
 
         managed.state = 'starting';
         managed.stopRequested = false;
@@ -506,20 +514,15 @@ class ServerProcessManager {
         this.appendLog(
             server.uuid,
             managed,
-            `Starting Minecraft server using ${javaCheck.runtime.path} (Java ${javaCheck.runtime.rawVersion})`,
-            'daemon message'
-        );
-        this.appendLog(
-            server.uuid,
-            managed,
-            formatJtgConsoleLine(`Starting server runtime (Java ${javaCheck.runtime.rawVersion})...`),
+            formatJtgConsoleLine(`Starting ${isGeneric ? (softwareType === 'nodejs' ? 'Node.js' : 'Python') : 'Java'} server runtime...`),
             'console output'
         );
 
-        const child = spawn(javaCheck.runtime.path, jvmArgs, {
+        const child = spawn(executable, launchArgs, {
             cwd: serverDir,
             stdio: ['pipe', 'pipe', 'pipe'],
             env: {
+                ...envMap,
                 PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
                 HOME: serverDir,
                 TMPDIR: process.env.TMPDIR || os.tmpdir(),
@@ -533,7 +536,7 @@ class ServerProcessManager {
 
         managed.process = child;
 
-        let doneToken = ')! For help, type ';
+        let doneToken = isGeneric ? '\u0000never-match' : ')! For help, type ';
         try {
             const parsedStartup = JSON.parse(server.config_startup || '{}');
             if (parsedStartup.done) doneToken = parsedStartup.done;
