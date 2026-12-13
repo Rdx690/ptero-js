@@ -4,12 +4,12 @@ set -euo pipefail
 # ==============================================================================
 # ptero-js — Generic Node.js & Python server panel
 # Made by Jishnu (JTG STUDIO 2026)
-# GitHub: https://github.com/JishnuTheGamer/ptero-js
+# GitHub: https://github.com/Rdx690/ptero-js
 # ==============================================================================
 
-GITHUB_REPO_URL="https://github.com/JishnuTheGamer/ptero-js"
-GITHUB_GIT_URL="https://github.com/JishnuTheGamer/ptero-js.git"
-GITHUB_RAW_BASE="https://raw.githubusercontent.com/JishnuTheGamer/ptero-js"
+GITHUB_REPO_URL="https://github.com/Rdx690/ptero-js"
+GITHUB_GIT_URL="https://github.com/Rdx690/ptero-js.git"
+GITHUB_RAW_BASE="https://raw.githubusercontent.com/Rdx690/ptero-js"
 
 PANEL_VERSION="1.15.2"
 PINNED_NODE_VERSION="22.20.0"
@@ -653,7 +653,9 @@ action_update() {
         detected_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo 'main')"
         [[ -n "$detected_branch" && "$detected_branch" != "HEAD" ]] && branch="$detected_branch"
         local_sha="$(git rev-parse --short HEAD 2>/dev/null || echo 'N/A')"
-        if ! git remote get-url origin >/dev/null 2>&1; then
+        if git remote get-url origin >/dev/null 2>&1; then
+            git remote set-url origin "$GITHUB_GIT_URL"
+        else
             git remote add origin "$GITHUB_GIT_URL"
         fi
         log "Checking GitHub (${GITHUB_REPO_URL}) branch '${branch}'..."
