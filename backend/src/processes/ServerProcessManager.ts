@@ -147,6 +147,7 @@ class ServerProcessManager {
     private monitorInterval: NodeJS.Timeout | null = null;
     private isSampling = false;
     private shuttingDown = false;
+    private startPromises = new Map<number, Promise<void>>();
 
     startMonitor(): void {
         if (this.monitorInterval) return;
@@ -603,6 +604,20 @@ process.exit(result.status === null ? 1 : result.status);
     }
 
     async startServer(serverId: number): Promise<void> {
+        const existingStart = this.startPromises.get(serverId);
+        if (existingStart) return existingStart;
+        if (this.shuttingDown) throw new Error('Panel is shutting down; new servers cannot be started.');
+
+        const startPromise = this.startServerInternal(serverId);
+        this.startPromises.set(serverId, startPromise);
+        try {
+            await startPromise;
+        } finally {
+            if (this.startPromises.get(serverId) === startPromise) this.startPromises.delete(serverId);
+        }
+    }
+
+    private async startServerInternal(serverId: number): Promise<void> {
         const [{ server, envMap }, defaultJavaSetting] = await Promise.all([
             this.loadServerContext(serverId),
             db.queryOne<{ value: string }>(
