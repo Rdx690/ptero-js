@@ -1,6 +1,7 @@
 <%- include('partials/header', { title: 'New Server', activeNav: 'servers', contentHeader: '<h1>Create Server<small>Deploy a generic Node.js or Python application.</small></h1><ol class="breadcrumb"><li><a href="/admin">Admin</a></li><li><a href="/admin/servers">Servers</a></li><li class="active">Create Server</li></ol>' }) %>
 
 <form action="/admin/servers/new" method="POST">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
     <div class="row">
         <div class="col-xs-12">
             <div class="box box-primary">
