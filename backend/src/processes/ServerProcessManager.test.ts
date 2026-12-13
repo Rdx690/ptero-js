@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { computeDirectorySizeAsync, formatJtgConsoleLine, JTG_TERMINAL_PRELUDE } from './ServerProcessManager';
+import { computeDirectorySizeAsync, formatJtgConsoleLine } from './ServerProcessManager';
 
 test('computeDirectorySizeAsync sums nested files cleanly and handles missing directories', async () => {
     assert.equal(await computeDirectorySizeAsync(path.join(os.tmpdir(), 'definitely-missing-dir-xyz')), 0);
