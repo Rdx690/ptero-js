@@ -16,6 +16,19 @@ http.interceptors.request.use((req) => {
         store.getActions().progress.startContinuous();
     }
 
+    // Always attach the panel CSRF token, including on mobile and embedded browsers.
+    const cookieToken = document.cookie
+        .split('; ')
+        .find((cookie) => cookie.startsWith('XSRF-TOKEN='))
+        ?.slice('XSRF-TOKEN='.length);
+    const metaToken = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content;
+    const token = cookieToken ? decodeURIComponent(cookieToken) : metaToken;
+
+    if (token) {
+        req.headers = req.headers || {};
+        req.headers['X-XSRF-TOKEN'] = token;
+    }
+
     return req;
 });
 
