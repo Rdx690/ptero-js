@@ -7,6 +7,7 @@
                 <h3 class="box-title">Existing Allocations (<%= node.name %>)</h3>
                 <div class="box-tools pull-right">
                     <form id="massDeleteAllocationsForm" action="/admin/allocations/delete-mass" method="POST" style="display:inline;">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
                         <button type="submit" id="massDeleteAllocationsBtn" class="btn btn-xs btn-danger" disabled>
                             <i class="fa fa-trash-o"></i> Delete Selected (<span id="selectedAllocationsCount">0</span>)
                         </button>
@@ -47,7 +48,8 @@
                             </td>
                             <td>
                                 <% if (!a.server_id) { %>
-                                <form action="/admin/allocations/delete/<%= a.id %>" method="POST" style="display:inline;">
+                                <form action="/admin/allocations/delete/<%= a.id %>
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">" method="POST" style="display:inline;">
                                     <button type="submit" class="btn btn-xs btn-danger"><i class="fa fa-trash-o"></i></button>
                                 </form>
                                 <% } %>
@@ -63,6 +65,7 @@
         <div class="box box-success">
             <div class="box-header with-border"><h3 class="box-title">Assign New Allocations</h3></div>
             <form action="/admin/allocations" method="POST">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
                 <div class="box-body">
                     <div class="form-group">
                         <label>IP Address</label>
