@@ -31,7 +31,10 @@
     }
 
     & > .container {
-        @apply rounded-t p-1 sm:p-2 bg-black min-h-[16rem] flex-1 font-mono text-sm;
+        @apply rounded-t p-2 sm:p-3 min-h-[20rem] flex-1 font-mono text-sm;
+        background: #0b0f14;
+        border: 1px solid #202936;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025);
 
         & #terminal {
             @apply h-full;
@@ -51,7 +54,8 @@
     }
 
     & .command_input {
-        @apply relative bg-gray-900 px-2 text-gray-100 pl-10 pr-4 py-2 w-full font-mono text-sm sm:rounded-b;
+        @apply relative px-2 text-gray-100 pl-10 pr-4 py-3 w-full font-mono text-sm sm:rounded-b;
+        background: #111923;
         @apply focus:ring-0 outline-none focus-visible:outline-none;
         @apply border-0 border-b-2 border-transparent transition-colors duration-100;
         @apply active:border-cyan-500 focus:border-cyan-500;
