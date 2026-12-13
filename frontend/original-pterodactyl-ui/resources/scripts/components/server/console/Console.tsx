@@ -74,8 +74,14 @@ export default () => {
         z-index: 10;
     }`;
 
+    const cleanConsoleLine = (line: string) =>
+        line
+            .replace(/(?:\r\n|\r|\n)$/im, '')
+            // Hide host/container shell prompts while preserving the command/output after them.
+            .replace(/^container@[^~\r\n]+~\s?/, '');
+
     const handleConsoleOutput = (line: string, prelude = false) =>
-        terminal.writeln((prelude ? TERMINAL_PRELUDE : '') + line.replace(/(?:\r\n|\r|\n)$/im, '') + '\u001b[0m');
+        terminal.writeln((prelude ? TERMINAL_PRELUDE : '') + cleanConsoleLine(line) + '\u001b[0m');
 
     const handleTransferStatus = (status: string) => {
         switch (status) {
