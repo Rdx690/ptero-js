@@ -763,12 +763,70 @@ router.post('/servers/view/:id/delete', async (req: Request, res: Response) => {
     res.redirect('/admin/servers');
 });
 
-// Nests
+// Nests & Egg startup variables
 router.get('/nests', async (req: Request, res: Response) => {
     const eggs = await db.query<any>(
         `SELECT e.*, n.name AS nest_name FROM eggs e JOIN nests n ON n.id = e.nest_id ORDER BY n.id ASC, e.id ASC`
     );
-    await renderAdmin(req, res, 'nests', { eggs });
+    const variables = await db.query<any>(
+        `SELECT ev.*, e.name AS egg_name FROM egg_variables ev
+         JOIN eggs e ON e.id = ev.egg_id ORDER BY ev.egg_id ASC, ev.id ASC`
+    );
+    await renderAdmin(req, res, 'nests', { eggs, variables });
+});
+
+router.post('/nests/eggs/:eggId/variables', async (req: Request, res: Response) => {
+    const eggId = Number(req.params.eggId);
+    const name = String(req.body?.name || '').trim();
+    const description = String(req.body?.description || '').trim();
+    const envVariable = String(req.body?.env_variable || '').trim().toUpperCase();
+    const defaultValue = String(req.body?.default_value ?? '');
+    const rules = String(req.body?.rules || 'nullable|string|max:4096').trim();
+    const userViewable = req.body?.user_viewable === '1' ? 1 : 0;
+    const userEditable = req.body?.user_editable === '1' ? 1 : 0;
+
+    const egg = Number.isInteger(eggId) && eggId > 0
+        ? await db.queryOne<any>('SELECT id FROM eggs WHERE id = ?', [eggId])
+        : null;
+
+    if (!egg || !name || name.length > 191 || !/^[A-Z0-9_]{1,191}$/.test(envVariable) ||
+        ['SERVER_MEMORY', 'SERVER_IP', 'SERVER_PORT', 'ENV', 'HOME', 'USER', 'STARTUP', 'SERVER_UUID', 'UUID'].includes(envVariable) ||
+        !rules || rules.length > 1000 || defaultValue.length > 8192) {
+        setFlash(res, 'error', 'Invalid egg variable. Check the name, environment key, default value, and validation rules.');
+        res.redirect('/admin/nests');
+        return;
+    }
+
+    const duplicate = await db.queryOne<any>(
+        'SELECT id FROM egg_variables WHERE egg_id = ? AND env_variable = ?',
+        [eggId, envVariable]
+    );
+    if (duplicate) {
+        setFlash(res, 'error', `The environment variable ${envVariable} already exists on this egg.`);
+        res.redirect('/admin/nests');
+        return;
+    }
+
+    await db.execute(
+        `INSERT INTO egg_variables
+         (egg_id, name, description, env_variable, default_value, user_viewable, user_editable, rules)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [eggId, name, description, envVariable, defaultValue, userViewable, userEditable, rules]
+    );
+    setFlash(res, 'success', `Startup variable ${envVariable} added. Open the server's Startup tab to set its value.`);
+    res.redirect('/admin/nests');
+});
+
+router.post('/nests/variables/:id/delete', async (req: Request, res: Response) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id < 1) {
+        setFlash(res, 'error', 'Invalid variable ID.');
+        res.redirect('/admin/nests');
+        return;
+    }
+    await db.execute('DELETE FROM egg_variables WHERE id = ?', [id]);
+    setFlash(res, 'success', 'Egg variable deleted. Existing server overrides for it are removed automatically.');
+    res.redirect('/admin/nests');
 });
 
 export default router;
