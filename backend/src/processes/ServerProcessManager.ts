@@ -420,6 +420,31 @@ class ServerProcessManager {
                 this.appendLog(server.uuid, managed, 'yarn.lock detected; using npm because Yarn is not required by this panel runtime.', 'install output');
             }
             await this.runInstallCommand(server, managed, serverDir, process.env.NPM_BINARY || 'npm', args, 'Node.js dependency installation');
+
+            // Some uploaded applications call spawnSync('yarn') directly.
+            // Provide a per-server Yarn-compatible shim backed by npm so Yarn
+            // is resolvable without installing global packages in the panel host.
+            const binDir = path.join(serverDir, 'node_modules', '.bin');
+            fs.mkdirSync(binDir, { recursive: true });
+            const yarnShim = path.join(binDir, 'yarn');
+            const yarnShimSource = `#!/usr/bin/env node
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+let npmArgs;
+if (args.length === 0 || args[0] === 'install') npmArgs = ['install', ...args.slice(1)];
+else if (args[0] === 'add') npmArgs = ['install', '--save', ...args.slice(1)];
+else if (args[0] === 'remove' || args[0] === 'uninstall') npmArgs = ['uninstall', ...args.slice(1)];
+else if (args[0] === 'run') npmArgs = ['run', ...args.slice(1)];
+else if (args[0] === '--version' || args[0] === '-v') { process.stdout.write('1.22.22-compatible (npm shim)\\n'); process.exit(0); }
+else if (['start', 'test', 'build', 'dev'].includes(args[0])) npmArgs = ['run', ...args];
+else npmArgs = args;
+const result = spawnSync(process.env.NPM_BINARY || 'npm', npmArgs, { stdio: 'inherit', env: process.env });
+if (result.error) { process.stderr.write(result.error.message + '\\n'); process.exit(127); }
+process.exit(result.status === null ? 1 : result.status);
+`;
+            fs.writeFileSync(yarnShim, yarnShimSource, { mode: 0o755 });
+            fs.chmodSync(yarnShim, 0o755);
+            this.appendLog(server.uuid, managed, 'Installed per-server Yarn compatibility shim backed by npm.', 'install output');
             return;
         }
 
@@ -635,7 +660,7 @@ class ServerProcessManager {
             stdio: ['pipe', 'pipe', 'pipe'],
             env: {
                 ...envMap,
-                PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+                PATH: [path.join(serverDir, 'node_modules', '.bin'), process.env.PATH || '/usr/local/bin:/usr/bin:/bin'].join(path.delimiter),
                 HOME: serverDir,
                 TMPDIR: process.env.TMPDIR || os.tmpdir(),
                 USER: process.env.USER || 'ptero',
