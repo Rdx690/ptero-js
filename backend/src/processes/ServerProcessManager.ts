@@ -1,5 +1,4 @@
 import { ChildProcess, spawn } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -414,10 +413,6 @@ class ServerProcessManager {
             } catch (err) {
                 throw new Error(`Invalid package.json: ${(err as Error).message}`);
             }
-            const hasDependencies = Object.keys({
-                ...(packageJson.dependencies || {}),
-                ...(packageJson.devDependencies || {}),
-            }).length > 0;
             const packageLock = path.join(serverDir, 'package-lock.json');
             const args = fs.existsSync(packageLock)
                 ? ['ci', '--no-audit', '--no-fund']
@@ -425,11 +420,7 @@ class ServerProcessManager {
             if (fs.existsSync(path.join(serverDir, 'yarn.lock')) && !fs.existsSync(packageLock)) {
                 this.appendLog(server.uuid, managed, 'yarn.lock detected; using npm because Yarn is not required by this panel runtime.', 'install output');
             }
-            if (hasDependencies || fs.existsSync(packageLock)) {
-                await this.runInstallCommand(server, managed, serverDir, process.env.NPM_BINARY || 'npm', args, 'Node.js dependency installation');
-            } else {
-                this.appendLog(server.uuid, managed, 'No Node.js dependencies declared; skipping npm install.', 'install output');
-            }
+            await this.runInstallCommand(server, managed, serverDir, process.env.NPM_BINARY || 'npm', args, 'Node.js dependency installation');
             return;
         }
 
