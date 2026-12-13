@@ -644,6 +644,12 @@ process.exit(result.status === null ? 1 : result.status);
                 "SELECT value FROM settings WHERE `key` = 'settings:java:default_path'"
             ),
         ]);
+        if (server.status === 'suspended') {
+            throw new Error('Server is suspended and cannot be started.');
+        }
+        if (server.status === 'installing') {
+            throw new Error('Server installation is still in progress.');
+        }
         const managed = this.getOrCreateManaged(server.id, server.uuid, server.memory);
         if (managed.process && managed.state !== 'offline') {
             return;
@@ -714,6 +720,20 @@ process.exit(result.status === null ? 1 : result.status);
 
         if (this.shuttingDown) {
             throw new Error('Panel is shutting down; server startup was cancelled.');
+        }
+
+        // Re-read the database immediately before spawning. This closes the race where an
+        // admin suspends a server while its dependency installation is still running.
+        const latestServer = await db.queryOne<{ status: string | null }>(
+            'SELECT status FROM servers WHERE id = ?',
+            [serverId]
+        );
+        if (!latestServer) throw new Error('Server no longer exists.');
+        if (latestServer.status === 'suspended') {
+            throw new Error('Server was suspended during startup; launch cancelled.');
+        }
+        if (latestServer.status === 'installing') {
+            throw new Error('Server installation is still in progress; launch cancelled.');
         }
 
         managed.state = 'starting';
