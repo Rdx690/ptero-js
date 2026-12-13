@@ -21,9 +21,9 @@ import 'xterm/css/xterm.css';
 import styles from './style.module.css';
 
 const theme = {
-    background: th`colors.black`.toString(),
+    background: '#0b0f14',
     cursor: 'transparent',
-    black: th`colors.black`.toString(),
+    black: '#0b0f14',
     red: '#E54B4B',
     green: '#9ECE58',
     yellow: '#FAED70',
@@ -46,8 +46,10 @@ const terminalProps: ITerminalOptions = {
     disableStdin: true,
     cursorStyle: 'underline',
     allowTransparency: true,
-    fontSize: 12,
-    fontFamily: th('fontFamily.mono'),
+    fontSize: 13,
+    fontFamily: `'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, monospace`,
+    lineHeight: 1.4,
+    scrollback: 1500,
     rows: 30,
     theme: theme,
 };
