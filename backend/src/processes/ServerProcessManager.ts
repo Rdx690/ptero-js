@@ -527,7 +527,9 @@ class ServerProcessManager {
                 HOME: serverDir,
                 TMPDIR: process.env.TMPDIR || os.tmpdir(),
                 USER: process.env.USER || 'ptero',
-                SERVER_PORT: String(server.primary_port || 25565),
+                SERVER_PORT: String(server.primary_port || envMap.SERVER_PORT || envMap.PORT || 25565),
+                PORT: String(server.primary_port || envMap.PORT || envMap.SERVER_PORT || 25565),
+                SERVER_IP: String(server.primary_ip || envMap.SERVER_IP || '0.0.0.0'),
                 TERM: 'dumb',
                 LANG: process.env.LANG || 'C.UTF-8',
                 LC_ALL: process.env.LC_ALL || 'C.UTF-8',
@@ -557,7 +559,8 @@ class ServerProcessManager {
 
         const createChunkHandler = (isStderr: boolean) => (chunk: Buffer) => {
             const text = (isStderr ? stderrCarry : stdoutCarry) + chunk.toString('utf8');
-            const parts = text.split(/\r?\n/);
+            // Treat LF, CRLF, and carriage-return progress output as line boundaries.
+            const parts = text.split(/\r\n|\n|\r/);
             const carry = parts.pop() || '';
             if (isStderr) stderrCarry = carry;
             else stdoutCarry = carry;
@@ -661,6 +664,30 @@ class ServerProcessManager {
             return;
         }
 
+        const softwareType = String(server.software_type || '').toLowerCase();
+        const isGenericApplication = softwareType === 'nodejs' || softwareType === 'python';
+
+        // Generic Node.js/Python apps do not understand Minecraft's "stop" stdin command.
+        // Send SIGTERM first so application shutdown handlers can run, then force-kill only
+        // if the process has not exited within the grace period.
+        if (isGenericApplication) {
+            if (managed.stopTimer) clearTimeout(managed.stopTimer);
+            this.appendLog(
+                server.uuid,
+                managed,
+                'Sending SIGTERM to application for graceful shutdown...',
+                'daemon message'
+            );
+            managed.process.kill('SIGTERM');
+            managed.stopTimer = setTimeout(() => {
+                if (managed.process) {
+                    this.appendLog(server.uuid, managed, 'Application did not exit after SIGTERM; sending SIGKILL...', 'daemon message');
+                    managed.process.kill('SIGKILL');
+                }
+            }, 10_000);
+            return;
+        }
+
         const stopCmd = server.config_stop || 'stop';
         try {
             if (managed.process.stdin?.writable) {
@@ -670,6 +697,7 @@ class ServerProcessManager {
             // ignore
         }
 
+        if (managed.stopTimer) clearTimeout(managed.stopTimer);
         managed.stopTimer = setTimeout(() => {
             if (managed.process) {
                 this.appendLog(server.uuid, managed, 'Graceful stop timed out; sending SIGTERM...', 'daemon message');
