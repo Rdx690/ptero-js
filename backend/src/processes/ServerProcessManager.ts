@@ -598,7 +598,30 @@ process.exit(result.status === null ? 1 : result.status);
                 executable = process.env.NODE_BINARY || 'node';
                 const startFile = String(envMap.STARTUP_FILE || 'index.js');
                 const packagePath = path.join(serverDir, 'package.json');
-                if (!fs.existsSync(packagePath) || (fs.existsSync(packagePath) && !fs.existsSync(path.join(serverDir, 'node_modules')))) await this.installServer(serverId);
+                if (!fs.existsSync(packagePath) || !fs.existsSync(path.join(serverDir, 'node_modules'))) await this.installServer(serverId);
+                // Ensure the per-server Yarn shim exists even when node_modules was already present.
+                const binDir = path.join(serverDir, 'node_modules', '.bin');
+                fs.mkdirSync(binDir, { recursive: true });
+                const yarnShim = path.join(binDir, 'yarn');
+                if (!fs.existsSync(yarnShim)) {
+                    const shim = `#!/usr/bin/env node
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+let npmArgs;
+if (args.length === 0 || args[0] === 'install') npmArgs = ['install', ...args.slice(1)];
+else if (args[0] === 'add') npmArgs = ['install', '--save', ...args.slice(1)];
+else if (args[0] === 'remove' || args[0] === 'uninstall') npmArgs = ['uninstall', ...args.slice(1)];
+else if (args[0] === 'run') npmArgs = ['run', ...args.slice(1)];
+else if (args[0] === '--version' || args[0] === '-v') { console.log('1.22.22-compatible (npm shim)'); process.exit(0); }
+else if (['start', 'test', 'build', 'dev'].includes(args[0])) npmArgs = ['run', ...args];
+else npmArgs = args;
+const result = spawnSync(process.env.NPM_BINARY || 'npm', npmArgs, { stdio: 'inherit', env: process.env });
+if (result.error) { console.error(result.error.message); process.exit(127); }
+process.exit(result.status === null ? 1 : result.status);
+`;
+                    fs.writeFileSync(yarnShim, shim, { mode: 0o755 });
+                    fs.chmodSync(yarnShim, 0o755);
+                }
                 const rendered = renderStartupCommand(server.startup || 'npm start', vars);
                 launchArgs = parseCommandArgs(rendered);
                 if (!launchArgs.length) throw new Error('Startup command is empty.');
