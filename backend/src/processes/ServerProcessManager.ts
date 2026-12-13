@@ -407,9 +407,8 @@ class ServerProcessManager {
         if (type === 'nodejs') {
             const packagePath = path.join(serverDir, 'package.json');
             if (!fs.existsSync(packagePath)) return;
-            let packageJson: any;
             try {
-                packageJson = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
+                JSON.parse(fs.readFileSync(packagePath, 'utf8'));
             } catch (err) {
                 throw new Error(`Invalid package.json: ${(err as Error).message}`);
             }
