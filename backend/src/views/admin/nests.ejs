@@ -1,4 +1,4 @@
-<%- include('partials/header', { title: 'Nests', activeNav: 'nests', contentHeader: '<h1>Nests<small>Runtime templates available for generic application servers.</small></h1><ol class="breadcrumb"><li><a href="/admin">Admin</a></li><li class="active">Nests</li></ol>' }) %>
+<%- include('partials/header', { title: 'Nests', activeNav: 'nests', contentHeader: '<h1>Nests<small>Runtime templates and startup variables for generic application servers.</small></h1><ol class="breadcrumb"><li><a href="/admin">Admin</a></li><li class="active">Nests</li></ol>' }) %>
 
 <div class="row">
     <div class="col-xs-12">
@@ -8,11 +8,7 @@
                 <table class="table table-hover">
                     <tbody>
                         <tr>
-                            <th>ID</th>
-                            <th>Nest</th>
-                            <th>Egg Name</th>
-                            <th>Software Type</th>
-                            <th>Description</th>
+                            <th>ID</th><th>Nest</th><th>Egg Name</th><th>Software Type</th><th>Description</th>
                         </tr>
                         <% for (const e of eggs) { %>
                         <tr>
@@ -28,6 +24,97 @@
             </div>
         </div>
     </div>
+</div>
+
+<div class="row">
+    <% for (const egg of eggs) { const eggVars = variables.filter(v => Number(v.egg_id) === Number(egg.id)); %>
+    <div class="col-xs-12">
+        <div class="box box-info">
+            <div class="box-header with-border">
+                <h3 class="box-title"><%= egg.name %> — Startup Variables</h3>
+                <span class="pull-right label label-info"><%= eggVars.length %> variable(s)</span>
+            </div>
+            <div class="box-body">
+                <% if (eggVars.length) { %>
+                <div class="table-responsive">
+                    <table class="table table-striped table-condensed">
+                        <thead><tr><th>Name</th><th>Environment Key</th><th>Default</th><th>Visible</th><th>Editable</th><th>Action</th></tr></thead>
+                        <tbody>
+                            <% for (const v of eggVars) { %>
+                            <tr>
+                                <td><strong><%= v.name %></strong><br><small class="text-muted"><%= v.description || '' %></small></td>
+                                <td><code><%= v.env_variable %></code></td>
+                                <td><code><%= v.default_value ? (String(v.default_value).length > 32 ? String(v.default_value).slice(0, 32) + '…' : v.default_value) : '(empty)' %></code></td>
+                                <td><%= v.user_viewable ? 'Yes' : 'No' %></td>
+                                <td><%= v.user_editable ? 'Yes' : 'No' %></td>
+                                <td>
+                                    <form action="/admin/nests/variables/<%= v.id %>/delete" method="POST" onsubmit="return confirm('Delete this egg variable? Existing server overrides will also be deleted.');">
+                                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                                        <button type="submit" class="btn btn-danger btn-xs"><i class="fa fa-trash"></i> Delete</button>
+                                    </form>
+                                </td>
+                            </tr>
+                            <% } %>
+                        </tbody>
+                    </table>
+                </div>
+                <% } else { %>
+                <p class="text-muted">No custom variables configured for this egg yet.</p>
+                <% } %>
+                <hr>
+                <h4>Add Startup Variable</h4>
+                <form action="/admin/nests/eggs/<%= egg.id %>/variables" method="POST">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                    <div class="row">
+                        <div class="form-group col-sm-6">
+                            <label>Display Name</label>
+                            <input class="form-control" name="name" maxlength="191" placeholder="Telegram Bot Token" required>
+                        </div>
+                        <div class="form-group col-sm-6">
+                            <label>Environment Variable</label>
+                            <input class="form-control" name="env_variable" maxlength="191" pattern="[A-Za-z0-9_]+" placeholder="BOT_TOKEN" required>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>Description</label>
+                        <input class="form-control" name="description" maxlength="1000" placeholder="Token used by the Telegram bot process">
+                    </div>
+                    <div class="form-group">
+                        <label>Default Value</label>
+                        <input class="form-control" name="default_value" maxlength="8192" placeholder="Leave blank for secrets; set value later in the server Startup tab">
+                    </div>
+                    <div class="row">
+                        <div class="form-group col-sm-6">
+                            <label>Users Can View</label>
+                            <select class="form-control" name="user_viewable">
+                                <option value="1" selected>Yes</option>
+                                <option value="0">No</option>
+                            </select>
+                        </div>
+                        <div class="form-group col-sm-6">
+                            <label>Users Can Edit</label>
+                            <select class="form-control" name="user_editable">
+                                <option value="1" selected>Yes</option>
+                                <option value="0">No</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>Validation Rules</label>
+                        <input class="form-control" name="rules" value="nullable|string|max:4096" required>
+                        <p class="help-block">Example: <code>required|string|max:128</code>. Use <code>nullable|string|max:4096</code> for optional values.</p>
+                    </div>
+                    <button type="submit" class="btn btn-primary"><i class="fa fa-plus"></i> Add Variable</button>
+                </form>
+            </div>
+        </div>
+    </div>
+    <% } %>
+</div>
+
+<div class="callout callout-warning">
+    <h4>Secret values</h4>
+    <p>Variables marked visible can be read by users who can access that server's Startup page. For bot tokens and API keys, only use a private server with trusted access. Do not put secret values in GitHub or public logs.</p>
 </div>
 
 <%- include('partials/footer') %>
