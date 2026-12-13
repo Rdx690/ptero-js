@@ -887,8 +887,11 @@ process.exit(result.status === null ? 1 : result.status);
 
         const stopCmd = server.config_stop || 'stop';
         try {
-            if (managed.process.stdin?.writable) {
-                child.stdin.write(stopCmd + '\n');
+            // ChildProcess.stdin is nullable in the Node.js typings.
+            // Narrow the exact stream before writing so strict TypeScript builds pass.
+            const stdin = child.stdin;
+            if (stdin?.writable) {
+                stdin.write(stopCmd + '\n');
             }
         } catch {
             // ignore
