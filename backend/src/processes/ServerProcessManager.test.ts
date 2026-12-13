@@ -23,5 +23,4 @@ test('computeDirectorySizeAsync sums nested files cleanly and handles missing di
 test('formatJtgConsoleLine keeps application messages clean for frontend terminal styling', () => {
     const message = 'Server marked as running!';
     assert.equal(formatJtgConsoleLine(message), message);
-    assert.doesNotMatch(formatJtgConsoleLine(message), /\\u001b\\[/);
 });
