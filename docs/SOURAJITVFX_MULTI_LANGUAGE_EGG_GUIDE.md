@@ -34,6 +34,14 @@ The repository also has a separate local `child_process.spawn` process engine. T
 
 Node 18/20 and Python 3.10 are included because the specification requested them, not because they are recommended for new deployments. Check upstream support before selecting versions in production.
 
+## Compatibility note for the uploaded legacy Node.js Generic egg
+
+The older 2025 `node.js generic` PTDL_v2 export shared for this project is an upstream Wings/Docker egg, not a configuration file for the repository's local process engine. Its features are already represented by the maintained `eggs/sourajitvfx/json/nodejs-generic.json` egg with safer GitHub token handling, manual-upload mode, branch selection, package management, and validated startup behavior. Import the maintained SOURAJITVFX egg when using a real upstream Panel + Wings deployment; do not overwrite the local Node.js Generic template with the legacy export.
+
+The legacy export should not be used unchanged: it interpolates Git credentials into a remote URL, executes a long shell startup chain, globally updates npm during install, and compares `MAIN_FILE` against the literal string `*.js` (so its JavaScript/TypeScript startup branch selection is unreliable). Its older Node image tags should also be checked against the registry before use.
+
+The local process engine does not execute PTDL_v2 installation scripts. It manages local Node.js/Python child processes directly. For local Node.js servers, the Yarn ENOENT compatibility fix stores an npm-backed Yarn shim in `.panel-runtime/bin`, creates it before npm lifecycle scripts run, and adds that directory to both installation and application PATH. This resolves common `spawnSync('yarn')` executable-not-found errors, but it is not a full Yarn implementation and does not consume `yarn.lock`; npm uses `package-lock.json` when available.
+
 ## Before importing
 
 Use the existing Panel and node only if you already have administrator access and the hosting provider permits Wings/Docker containers. Check the following first:
