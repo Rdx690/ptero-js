@@ -1,4 +1,5 @@
 import { ChildProcess, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -338,6 +339,123 @@ class ServerProcessManager {
         return { server, envMap };
     }
 
+    private async runInstallCommand(
+        server: any,
+        managed: ManagedServer,
+        serverDir: string,
+        executable: string,
+        args: string[],
+        label: string
+    ): Promise<void> {
+        this.appendLog(server.uuid, managed, `Running ${label}: ${executable} ${args.join(' ')}`, 'install output');
+        await new Promise<void>((resolve, reject) => {
+            const child = spawn(executable, args, {
+                cwd: serverDir,
+                env: {
+                    ...process.env,
+                    HOME: serverDir,
+                    CI: '1',
+                    npm_config_audit: 'false',
+                    npm_config_fund: 'false',
+                    PIP_DISABLE_PIP_VERSION_CHECK: '1',
+                },
+                stdio: ['ignore', 'pipe', 'pipe'],
+            });
+            let settled = false;
+            let stdout = '';
+            let stderr = '';
+            const finish = (error?: Error) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timeout);
+                if (error) reject(error);
+                else resolve();
+            };
+            const consume = (chunk: Buffer, isError: boolean) => {
+                const value = (isError ? stderr : stdout) + chunk.toString('utf8');
+                const lines = value.split(/\r\n|\n|\r/);
+                const carry = lines.pop() || '';
+                if (isError) stderr = carry;
+                else stdout = carry;
+                for (const line of lines) {
+                    if (line) this.appendLog(server.uuid, managed, line, 'install output');
+                }
+            };
+            child.stdout?.on('data', (chunk: Buffer) => consume(chunk, false));
+            child.stderr?.on('data', (chunk: Buffer) => consume(chunk, true));
+            child.once('error', (err) => finish(new Error(`${label} could not start: ${err.message}`)));
+            child.once('close', (code, signal) => {
+                if (stdout) this.appendLog(server.uuid, managed, stdout, 'install output');
+                if (stderr) this.appendLog(server.uuid, managed, stderr, 'install output');
+                if (code === 0) finish();
+                else finish(new Error(`${label} failed (exit code ${code ?? 'null'}, signal ${signal ?? 'none'}).`));
+            });
+            const timeout = setTimeout(() => {
+                child.kill('SIGTERM');
+                setTimeout(() => child.kill('SIGKILL'), 5000);
+                finish(new Error(`${label} timed out after 10 minutes.`));
+            }, 10 * 60 * 1000);
+        });
+    }
+
+    private async installGenericDependencies(
+        server: any,
+        envMap: Record<string, string>,
+        managed: ManagedServer,
+        serverDir: string,
+        type: 'nodejs' | 'python'
+    ): Promise<void> {
+        if (type === 'nodejs') {
+            const packagePath = path.join(serverDir, 'package.json');
+            if (!fs.existsSync(packagePath)) return;
+            let packageJson: any;
+            try {
+                packageJson = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
+            } catch (err) {
+                throw new Error(`Invalid package.json: ${(err as Error).message}`);
+            }
+            const hasDependencies = Object.keys({
+                ...(packageJson.dependencies || {}),
+                ...(packageJson.devDependencies || {}),
+            }).length > 0;
+            const packageLock = path.join(serverDir, 'package-lock.json');
+            const args = fs.existsSync(packageLock)
+                ? ['ci', '--no-audit', '--no-fund']
+                : ['install', '--no-audit', '--no-fund'];
+            if (fs.existsSync(path.join(serverDir, 'yarn.lock')) && !fs.existsSync(packageLock)) {
+                this.appendLog(server.uuid, managed, 'yarn.lock detected; using npm because Yarn is not required by this panel runtime.', 'install output');
+            }
+            if (hasDependencies || fs.existsSync(packageLock)) {
+                await this.runInstallCommand(server, managed, serverDir, process.env.NPM_BINARY || 'npm', args, 'Node.js dependency installation');
+            } else {
+                this.appendLog(server.uuid, managed, 'No Node.js dependencies declared; skipping npm install.', 'install output');
+            }
+            return;
+        }
+
+        const requirements = path.join(serverDir, 'requirements.txt');
+        if (!fs.existsSync(requirements)) {
+            this.appendLog(server.uuid, managed, 'No requirements.txt found; skipping Python dependency installation.', 'install output');
+            return;
+        }
+        const python = process.env.PYTHON_BINARY || 'python3';
+        const venvPython = path.join(serverDir, '.venv', 'bin', 'python');
+        if (!fs.existsSync(venvPython)) {
+            await this.runInstallCommand(server, managed, serverDir, python, ['-m', 'venv', '.venv'], 'Python virtual environment setup');
+        }
+        if (!fs.existsSync(venvPython)) {
+            throw new Error('Python virtual environment was not created. Install the OS python3-venv package and retry.');
+        }
+        await this.runInstallCommand(server, managed, serverDir, venvPython, ['-m', 'pip', 'install', '-r', 'requirements.txt'], 'Python requirements installation');
+        const extraPackages = String(envMap.PYTHON_PACKAGES || '').trim();
+        if (extraPackages) {
+            const packages = parseCommandArgs(extraPackages);
+            if (packages.length) {
+                await this.runInstallCommand(server, managed, serverDir, venvPython, ['-m', 'pip', 'install', ...packages], 'Additional Python package installation');
+            }
+        }
+    }
+
     async installServer(serverId: number): Promise<void> {
         const { server, envMap } = await this.loadServerContext(serverId);
         const managed = this.getOrCreateManaged(server.id, server.uuid, server.memory);
@@ -364,6 +482,7 @@ class ServerProcessManager {
                         fs.writeFileSync(packagePath, JSON.stringify({ name: 'pterodactyl-app', version: '1.0.0', private: true, scripts: { start: `node ${startupFile}` } }, null, 2) + '\n');
                     }
                 }
+                await this.installGenericDependencies(server, envMap, managed, serverDir, type);
                 this.appendLog(server.uuid, managed, `${type === 'nodejs' ? 'Node.js' : 'Python'} application files are ready.`, 'install output');
             } else {
                 const software = (server.software_type || 'paper') as SupportedSoftware;
@@ -464,7 +583,7 @@ class ServerProcessManager {
                 executable = process.env.NODE_BINARY || 'node';
                 const startFile = String(envMap.STARTUP_FILE || 'index.js');
                 const packagePath = path.join(serverDir, 'package.json');
-                if (!fs.existsSync(packagePath)) await this.installServer(serverId);
+                if (!fs.existsSync(packagePath) || (fs.existsSync(packagePath) && !fs.existsSync(path.join(serverDir, 'node_modules')))) await this.installServer(serverId);
                 const rendered = renderStartupCommand(server.startup || 'npm start', vars);
                 launchArgs = parseCommandArgs(rendered);
                 if (!launchArgs.length) throw new Error('Startup command is empty.');
@@ -479,8 +598,11 @@ class ServerProcessManager {
                 launchArgs = parseCommandArgs(rendered);
                 if (!launchArgs.length) throw new Error('Startup command is empty.');
                 executable = launchArgs.shift()!;
-                if (!['python', 'python3', 'python3.11', 'python3.12'].includes(path.basename(executable))) throw new Error('Python startup must use python or python3.');
-                if (!fs.existsSync(path.join(serverDir, String(envMap.STARTUP_FILE || 'main.py')))) await this.installServer(serverId);
+                if (!['python', 'python3', 'python3.10', 'python3.11', 'python3.12', 'python3.13'].includes(path.basename(executable))) throw new Error('Python startup must use python or python3.');
+                const requirementsPath = path.join(serverDir, 'requirements.txt');
+                const venvPython = path.join(serverDir, '.venv', 'bin', 'python');
+                if (!fs.existsSync(path.join(serverDir, String(envMap.STARTUP_FILE || 'main.py'))) || (fs.existsSync(requirementsPath) && !fs.existsSync(venvPython))) await this.installServer(serverId);
+                if (fs.existsSync(venvPython)) executable = venvPython;
             }
         } else {
             let mcVersion = envMap.MINECRAFT_VERSION || 'latest';
