@@ -352,6 +352,11 @@ class ServerProcessManager {
                 cwd: serverDir,
                 env: {
                     ...process.env,
+                    PATH: [
+                        path.join(serverDir, '.panel-runtime', 'bin'),
+                        path.join(serverDir, 'node_modules', '.bin'),
+                        process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+                    ].join(path.delimiter),
                     HOME: serverDir,
                     CI: '1',
                     npm_config_audit: 'false',
@@ -397,6 +402,31 @@ class ServerProcessManager {
         });
     }
 
+    private ensureYarnCompatibilityShim(serverDir: string, server: any, managed: ManagedServer): void {
+        const binDir = path.join(serverDir, '.panel-runtime', 'bin');
+        fs.mkdirSync(binDir, { recursive: true });
+        const yarnShim = path.join(binDir, 'yarn');
+        const source = `#!/usr/bin/env node
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+const filtered = args.filter((arg) => !['--frozen-lockfile', '--immutable', '--non-interactive', '--pure-lockfile'].includes(arg));
+let npmArgs;
+if (filtered.length === 0 || filtered[0] === 'install') npmArgs = ['install', ...filtered.slice(1)];
+else if (filtered[0] === 'add') npmArgs = ['install', '--save', ...filtered.slice(1)];
+else if (filtered[0] === 'remove' || filtered[0] === 'uninstall') npmArgs = ['uninstall', ...filtered.slice(1)];
+else if (filtered[0] === 'run') npmArgs = ['run', ...filtered.slice(1)];
+else if (filtered[0] === '--version' || filtered[0] === '-v') { console.log('1.22.22-compatible npm shim'); process.exit(0); }
+else if (['start', 'test', 'build', 'dev'].includes(filtered[0])) npmArgs = ['run', ...filtered];
+else npmArgs = filtered;
+const result = spawnSync(process.env.NPM_BINARY || 'npm', npmArgs, { stdio: 'inherit', env: process.env });
+if (result.error) { console.error(result.error.message); process.exit(127); }
+process.exit(result.status === null ? 1 : result.status);
+`;
+        fs.writeFileSync(yarnShim, source, { mode: 0o755 });
+        fs.chmodSync(yarnShim, 0o755);
+        this.appendLog(server.uuid, managed, 'Yarn compatibility shim ready in .panel-runtime/bin (npm-backed).', 'install output');
+    }
+
     private async installGenericDependencies(
         server: any,
         envMap: Record<string, string>,
@@ -412,39 +442,17 @@ class ServerProcessManager {
             } catch (err) {
                 throw new Error(`Invalid package.json: ${(err as Error).message}`);
             }
+            // Create the shim BEFORE npm install/ci so lifecycle scripts can resolve
+            // spawnSync('yarn'). Store it outside node_modules because npm ci deletes that folder.
+            this.ensureYarnCompatibilityShim(serverDir, server, managed);
             const packageLock = path.join(serverDir, 'package-lock.json');
-            const args = fs.existsSync(packageLock)
+            const args = packageLock && fs.existsSync(packageLock)
                 ? ['ci', '--no-audit', '--no-fund']
                 : ['install', '--no-audit', '--no-fund'];
             if (fs.existsSync(path.join(serverDir, 'yarn.lock')) && !fs.existsSync(packageLock)) {
-                this.appendLog(server.uuid, managed, 'yarn.lock detected; using npm because Yarn is not required by this panel runtime.', 'install output');
+                this.appendLog(server.uuid, managed, 'yarn.lock detected; npm will install from package.json (Yarn lockfile is not consumed by npm).', 'install output');
             }
             await this.runInstallCommand(server, managed, serverDir, process.env.NPM_BINARY || 'npm', args, 'Node.js dependency installation');
-
-            // Some uploaded applications call spawnSync('yarn') directly.
-            // Provide a per-server Yarn-compatible shim backed by npm so Yarn
-            // is resolvable without installing global packages in the panel host.
-            const binDir = path.join(serverDir, 'node_modules', '.bin');
-            fs.mkdirSync(binDir, { recursive: true });
-            const yarnShim = path.join(binDir, 'yarn');
-            const yarnShimSource = `#!/usr/bin/env node
-const { spawnSync } = require('node:child_process');
-const args = process.argv.slice(2);
-let npmArgs;
-if (args.length === 0 || args[0] === 'install') npmArgs = ['install', ...args.slice(1)];
-else if (args[0] === 'add') npmArgs = ['install', '--save', ...args.slice(1)];
-else if (args[0] === 'remove' || args[0] === 'uninstall') npmArgs = ['uninstall', ...args.slice(1)];
-else if (args[0] === 'run') npmArgs = ['run', ...args.slice(1)];
-else if (args[0] === '--version' || args[0] === '-v') { process.stdout.write('1.22.22-compatible (npm shim)\\n'); process.exit(0); }
-else if (['start', 'test', 'build', 'dev'].includes(args[0])) npmArgs = ['run', ...args];
-else npmArgs = args;
-const result = spawnSync(process.env.NPM_BINARY || 'npm', npmArgs, { stdio: 'inherit', env: process.env });
-if (result.error) { process.stderr.write(result.error.message + '\\n'); process.exit(127); }
-process.exit(result.status === null ? 1 : result.status);
-`;
-            fs.writeFileSync(yarnShim, yarnShimSource, { mode: 0o755 });
-            fs.chmodSync(yarnShim, 0o755);
-            this.appendLog(server.uuid, managed, 'Installed per-server Yarn compatibility shim backed by npm.', 'install output');
             return;
         }
 
@@ -599,29 +607,7 @@ process.exit(result.status === null ? 1 : result.status);
                 const startFile = String(envMap.STARTUP_FILE || 'index.js');
                 const packagePath = path.join(serverDir, 'package.json');
                 if (!fs.existsSync(packagePath) || !fs.existsSync(path.join(serverDir, 'node_modules'))) await this.installServer(serverId);
-                // Ensure the per-server Yarn shim exists even when node_modules was already present.
-                const binDir = path.join(serverDir, 'node_modules', '.bin');
-                fs.mkdirSync(binDir, { recursive: true });
-                const yarnShim = path.join(binDir, 'yarn');
-                if (!fs.existsSync(yarnShim)) {
-                    const shim = `#!/usr/bin/env node
-const { spawnSync } = require('node:child_process');
-const args = process.argv.slice(2);
-let npmArgs;
-if (args.length === 0 || args[0] === 'install') npmArgs = ['install', ...args.slice(1)];
-else if (args[0] === 'add') npmArgs = ['install', '--save', ...args.slice(1)];
-else if (args[0] === 'remove' || args[0] === 'uninstall') npmArgs = ['uninstall', ...args.slice(1)];
-else if (args[0] === 'run') npmArgs = ['run', ...args.slice(1)];
-else if (args[0] === '--version' || args[0] === '-v') { console.log('1.22.22-compatible (npm shim)'); process.exit(0); }
-else if (['start', 'test', 'build', 'dev'].includes(args[0])) npmArgs = ['run', ...args];
-else npmArgs = args;
-const result = spawnSync(process.env.NPM_BINARY || 'npm', npmArgs, { stdio: 'inherit', env: process.env });
-if (result.error) { console.error(result.error.message); process.exit(127); }
-process.exit(result.status === null ? 1 : result.status);
-`;
-                    fs.writeFileSync(yarnShim, shim, { mode: 0o755 });
-                    fs.chmodSync(yarnShim, 0o755);
-                }
+                this.ensureYarnCompatibilityShim(serverDir, server, managed);
                 const rendered = renderStartupCommand(server.startup || 'npm start', vars);
                 launchArgs = parseCommandArgs(rendered);
                 if (!launchArgs.length) throw new Error('Startup command is empty.');
@@ -683,7 +669,11 @@ process.exit(result.status === null ? 1 : result.status);
             stdio: ['pipe', 'pipe', 'pipe'],
             env: {
                 ...envMap,
-                PATH: [path.join(serverDir, 'node_modules', '.bin'), process.env.PATH || '/usr/local/bin:/usr/bin:/bin'].join(path.delimiter),
+                PATH: [
+                    path.join(serverDir, '.panel-runtime', 'bin'),
+                    path.join(serverDir, 'node_modules', '.bin'),
+                    process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+                ].join(path.delimiter),
                 HOME: serverDir,
                 TMPDIR: process.env.TMPDIR || os.tmpdir(),
                 USER: process.env.USER || 'ptero',
