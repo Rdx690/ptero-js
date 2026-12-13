@@ -692,6 +692,10 @@ process.exit(result.status === null ? 1 : result.status);
             this.appendLog(server.uuid, managed, `Starting Minecraft server using ${javaCheck.runtime.path} (Java ${javaCheck.runtime.rawVersion})`, 'daemon message');
         }
 
+        if (this.shuttingDown) {
+            throw new Error('Panel is shutting down; server startup was cancelled.');
+        }
+
         managed.state = 'starting';
         managed.stopRequested = false;
         managed.startedAt = Date.now();
@@ -915,6 +919,9 @@ process.exit(result.status === null ? 1 : result.status);
 
     async stopAllServers(): Promise<void> {
         this.shuttingDown = true;
+        // Let any dependency installation/startup in progress observe the shutdown flag
+        // before collecting the processes that must be stopped.
+        await Promise.allSettled(Array.from(this.startPromises.values()));
         const activeServers = Array.from(this.servers.values()).filter((managed) => Boolean(managed.process));
         await Promise.allSettled(activeServers.map(async (managed) => {
             await this.stopServer(managed.serverId, false);
