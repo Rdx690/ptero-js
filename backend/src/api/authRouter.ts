@@ -26,6 +26,17 @@ const authLimiter = rateLimit({
     },
 });
 
+
+const registerLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    handler: (_req, res) => {
+        res.status(429).type('html').send('Too many registration attempts. Please try again in an hour.');
+    },
+});
+
 function normalizeBcryptHash(hash: string): string {
     // Laravel stores bcrypt hashes as $2y$10$...; bcryptjs supports $2a$/$2b$
     if (hash.startsWith('$2y$')) {
@@ -165,9 +176,13 @@ router.post('/auth/setup', authLimiter, async (req: Request, res: Response) => {
 });
 
 
-router.get('/auth/register', (req: Request, res: Response) => {
+router.get('/auth/register', async (req: Request, res: Response) => {
     if (req.user) {
         res.redirect('/');
+        return;
+    }
+    if ((await countUsers()) === 0) {
+        res.redirect('/auth/setup');
         return;
     }
     const csrfToken = ensureCsrfCookie(req, res, true);
@@ -195,9 +210,13 @@ router.get('/auth/register', (req: Request, res: Response) => {
     </main></body></html>`);
 });
 
-router.post('/auth/register', authLimiter, async (req: Request, res: Response) => {
+router.post('/auth/register', registerLimiter, async (req: Request, res: Response) => {
     if (req.user) {
         res.redirect('/');
+        return;
+    }
+    if ((await countUsers()) === 0) {
+        res.redirect('/auth/setup');
         return;
     }
     const name = String(req.body?.name || '').trim().slice(0, 64);
