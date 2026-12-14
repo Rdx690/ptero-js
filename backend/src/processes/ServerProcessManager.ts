@@ -408,10 +408,16 @@ class ServerProcessManager {
         const source = `#!/usr/bin/env node
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
-const filtered = args.filter((arg) => !['--frozen-lockfile', '--immutable', '--non-interactive', '--pure-lockfile'].includes(arg));
+// Yarn-only flags must not be forwarded to npm. The npm-backed shim must
+// apply the same peer-dependency policy as the panel's native Node installer.
+const filtered = args.filter((arg) => ![
+    '--frozen-lockfile', '--immutable', '--non-interactive', '--pure-lockfile', '--ignore-engines'
+].includes(arg));
 let npmArgs;
-if (filtered.length === 0 || filtered[0] === 'install') npmArgs = ['install', ...filtered.slice(1)];
-else if (filtered[0] === 'add') npmArgs = ['install', '--save', ...filtered.slice(1)];
+if (filtered.length === 0 || filtered[0] === 'install' || filtered[0] === 'ci') {
+    const command = filtered[0] === 'ci' ? 'ci' : 'install';
+    npmArgs = [command, '--legacy-peer-deps', ...filtered.slice(1)];
+} else if (filtered[0] === 'add') npmArgs = ['install', '--save', '--legacy-peer-deps', ...filtered.slice(1)];
 else if (filtered[0] === 'remove' || filtered[0] === 'uninstall') npmArgs = ['uninstall', ...filtered.slice(1)];
 else if (filtered[0] === 'run') npmArgs = ['run', ...filtered.slice(1)];
 else if (filtered[0] === '--version' || filtered[0] === '-v') { console.log('1.22.22-compatible npm shim'); process.exit(0); }
@@ -446,8 +452,8 @@ process.exit(result.status === null ? 1 : result.status);
             this.ensureYarnCompatibilityShim(serverDir, server, managed);
             const packageLock = path.join(serverDir, 'package-lock.json');
             const args = packageLock && fs.existsSync(packageLock)
-                ? ['ci', '--no-audit', '--no-fund']
-                : ['install', '--no-audit', '--no-fund'];
+                ? ['ci', '--legacy-peer-deps', '--no-audit', '--no-fund']
+                : ['install', '--legacy-peer-deps', '--no-audit', '--no-fund'];
             if (fs.existsSync(path.join(serverDir, 'yarn.lock')) && !fs.existsSync(packageLock)) {
                 this.appendLog(server.uuid, managed, 'yarn.lock detected; npm will install from package.json (Yarn lockfile is not consumed by npm).', 'install output');
             }
@@ -665,6 +671,9 @@ process.exit(result.status === null ? 1 : result.status);
 
         const child = spawn(executable, launchArgs, {
             cwd: serverDir,
+            // Give each server its own POSIX process group. npm/PM2 and app
+            // descendants otherwise survive when only the wrapper PID is killed.
+            detached: process.platform !== 'win32',
             stdio: ['pipe', 'pipe', 'pipe'],
             env: {
                 ...envMap,
@@ -793,6 +802,38 @@ process.exit(result.status === null ? 1 : result.status);
         });
     }
 
+    private signalServerProcess(managed: ManagedServer, signal: NodeJS.Signals): boolean {
+        const child = managed.process;
+        if (!child || !child.pid) return false;
+        try {
+            if (process.platform !== 'win32') {
+                // Negative PID targets the isolated process group, including npm,
+                // PM2 and the actual application process spawned beneath it.
+                process.kill(-child.pid, signal);
+            } else {
+                child.kill(signal);
+            }
+            return true;
+        } catch (err) {
+            const code = (err as NodeJS.ErrnoException).code;
+            if (code === 'ESRCH') return false;
+            // Fall back to the direct child if group signalling is unavailable.
+            try {
+                return child.kill(signal);
+            } catch {
+                return false;
+            }
+        }
+    }
+
+    private async waitForProcessExit(managed: ManagedServer, timeoutMs: number): Promise<boolean> {
+        const started = Date.now();
+        while (managed.process && Date.now() - started < timeoutMs) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        return !managed.process;
+    }
+
     async stopServer(serverId: number, forceKill = false): Promise<void> {
         const { server } = await this.loadServerContext(serverId);
         const managed = this.servers.get(server.uuid);
@@ -809,7 +850,9 @@ process.exit(result.status === null ? 1 : result.status);
         this.emit(server.uuid, 'status', 'stopping');
 
         if (forceKill) {
-            managed.process.kill('SIGKILL');
+            this.appendLog(server.uuid, managed, 'Force-killing the complete server process group...', 'daemon message');
+            this.signalServerProcess(managed, 'SIGKILL');
+            await this.waitForProcessExit(managed, 5000);
             return;
         }
 
@@ -827,13 +870,14 @@ process.exit(result.status === null ? 1 : result.status);
                 'Sending SIGTERM to application for graceful shutdown...',
                 'daemon message'
             );
-            managed.process.kill('SIGTERM');
+            this.signalServerProcess(managed, 'SIGTERM');
             managed.stopTimer = setTimeout(() => {
                 if (managed.process) {
-                    this.appendLog(server.uuid, managed, 'Application did not exit after SIGTERM; sending SIGKILL...', 'daemon message');
-                    managed.process.kill('SIGKILL');
+                    this.appendLog(server.uuid, managed, 'Application process group did not exit after SIGTERM; sending SIGKILL...', 'daemon message');
+                    this.signalServerProcess(managed, 'SIGKILL');
                 }
             }, 10_000);
+            await this.waitForProcessExit(managed, 15_000);
             return;
         }
 
@@ -850,10 +894,10 @@ process.exit(result.status === null ? 1 : result.status);
         managed.stopTimer = setTimeout(() => {
             if (managed.process) {
                 this.appendLog(server.uuid, managed, 'Graceful stop timed out; sending SIGTERM...', 'daemon message');
-                managed.process.kill('SIGTERM');
+                this.signalServerProcess(managed, 'SIGTERM');
                 setTimeout(() => {
                     if (managed.process) {
-                        managed.process.kill('SIGKILL');
+                        this.signalServerProcess(managed, 'SIGKILL');
                     }
                 }, 5000);
             }

@@ -730,8 +730,16 @@ router.post('/servers/view/:id/update', async (req: Request, res: Response) => {
 
 router.post('/servers/view/:id/reinstall', async (req: Request, res: Response) => {
     const id = Number(req.params.id);
-    processManager.installServer(id).catch(() => {});
-    setFlash(res, 'success', 'Server software installation started in background.');
+    try {
+        const server = await db.queryOne<any>('SELECT id, uuid FROM servers WHERE id = ?', [id]);
+        if (!server) throw new Error('Server not found.');
+        // Reinstall must never race with the previous application process.
+        await processManager.stopServer(id, true);
+        await processManager.installServer(id);
+        setFlash(res, 'success', 'Server reinstall completed successfully.');
+    } catch (err) {
+        setFlash(res, 'error', `Server reinstall failed: ${(err as Error).message}`);
+    }
     res.redirect(`/admin/servers/view/${id}`);
 });
 

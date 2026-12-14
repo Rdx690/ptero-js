@@ -1383,6 +1383,35 @@ router.get('/servers/:server/startup', requireServerAccess('startup.read'), asyn
     });
 });
 
+router.put('/servers/:server/startup', requireServerAccess('startup.update'), async (req: Request, res: Response) => {
+    const server = req.server!;
+    const startup = String(req.body?.startup || '').trim();
+    if (!startup || startup.length > 2000 || /[\r\n\0]/.test(startup)) {
+        res.status(422).json(formatApiError(422, 'ValidationException', 'Startup command must be a single line between 1 and 2000 characters.'));
+        return;
+    }
+    const egg = await db.queryOne<{ software_type: string }>('SELECT software_type FROM eggs WHERE id = ?', [server.egg_id]);
+    const runtime = String(egg?.software_type || '').toLowerCase();
+    if (runtime === 'nodejs' && !/^(node|npm|npm\.cmd|pnpm|yarn)(\s|$)/.test(startup)) {
+        res.status(422).json(formatApiError(422, 'ValidationException', 'Node.js startup must begin with node, npm, pnpm, or yarn.'));
+        return;
+    }
+    if (runtime === 'python' && !/^(python|python3|python3\.1[0-3])(\s|$)/.test(startup)) {
+        res.status(422).json(formatApiError(422, 'ValidationException', 'Python startup must begin with python or python3.'));
+        return;
+    }
+    await db.execute('UPDATE servers SET startup = ? WHERE id = ?', [startup, server.id]);
+    await logActivity({
+        event: 'server:startup.command',
+        ip: req.ip,
+        actorId: req.user!.id,
+        subjectType: 'server',
+        subjectId: server.id,
+        properties: { runtime },
+    });
+    res.json({ object: 'server_startup', attributes: { startup_command: startup } });
+});
+
 router.put('/servers/:server/startup/variable', requireServerAccess('startup.update'), async (req: Request, res: Response) => {
     const server = req.server!;
     const key = String(req.body?.key || '');
