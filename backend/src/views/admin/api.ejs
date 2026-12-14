@@ -36,8 +36,8 @@
                             <td><%= k.last_used_at || 'Never' %></td>
                             <td><%= k.created_at %></td>
                             <td>
-                                <form action="/admin/api/delete/<%= k.id %>
-<input type="hidden" name="_csrf" value="<%= csrfToken %>">" method="POST" style="display:inline;">
+                                <form action="/admin/api/delete/<%= k.id %>" method="POST" style="display:inline;">
+                                    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
                                     <button type="submit" class="btn btn-xs btn-danger"><i class="fa fa-trash-o"></i></button>
                                 </form>
                             </td>

@@ -742,8 +742,10 @@ router.post('/servers/view/:id/suspension', async (req: Request, res: Response) 
             await db.execute('UPDATE servers SET status = NULL WHERE id = ?', [server.id]);
             setFlash(res, 'success', 'Server unsuspended.');
         } else {
-            await processManager.stopServer(server.id, true);
+            // Persist suspension first so an in-progress dependency install/startup cannot
+            // launch the process after the admin has requested suspension.
             await db.execute("UPDATE servers SET status = 'suspended' WHERE id = ?", [server.id]);
+            await processManager.stopServer(server.id, true);
             setFlash(res, 'success', 'Server suspended.');
         }
     }

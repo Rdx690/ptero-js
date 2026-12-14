@@ -146,6 +146,9 @@ class ServerProcessManager {
     private listeners = new Map<string, Set<WsListener>>();
     private monitorInterval: NodeJS.Timeout | null = null;
     private isSampling = false;
+    private shuttingDown = false;
+    private startPromises = new Map<number, Promise<void>>();
+    private installPromises = new Map<number, Promise<void>>();
 
     startMonitor(): void {
         if (this.monitorInterval) return;
@@ -479,9 +482,26 @@ process.exit(result.status === null ? 1 : result.status);
     }
 
     async installServer(serverId: number): Promise<void> {
+        const pending = this.installPromises.get(serverId);
+        if (pending) return pending;
+        const task = this.installServerInternal(serverId);
+        this.installPromises.set(serverId, task);
+        try {
+            await task;
+        } finally {
+            if (this.installPromises.get(serverId) === task) this.installPromises.delete(serverId);
+        }
+    }
+
+    private async installServerInternal(serverId: number): Promise<void> {
         const { server, envMap } = await this.loadServerContext(serverId);
         const managed = this.getOrCreateManaged(server.id, server.uuid, server.memory);
         const serverDir = this.getServerDir(server.uuid);
+        // Reinstall must never modify files while the server process is still using them.
+        if (managed.process) {
+            await this.stopServer(serverId, true);
+            await this.waitForOffline(server.uuid, 5000);
+        }
         await db.execute("UPDATE servers SET status = 'installing' WHERE id = ?", [server.id]);
         this.emit(server.uuid, 'install started', '');
         try {
@@ -551,17 +571,43 @@ process.exit(result.status === null ? 1 : result.status);
                 break;
             case 'restart':
                 await this.stopServer(serverId, false);
-                await this.waitForOffline(server.uuid, 16000);
+                // Never start a second copy while the previous process (or its npm/yarn
+                // descendants) is still alive. The old implementation ignored timeout and
+                // startServer then silently returned because managed.process was still set.
+                await this.waitForOffline(server.uuid, 30_000);
                 await this.startServer(serverId);
                 break;
         }
     }
 
     private async waitForOffline(uuid: string, timeoutMs: number): Promise<void> {
-        const start = Date.now();
-        while (Date.now() - start < timeoutMs) {
-            if (this.getState(uuid) === 'offline') return;
-            await new Promise((r) => setTimeout(r, 250));
+        const startedAt = Date.now();
+        while (Date.now() - startedAt < timeoutMs) {
+            const managed = this.servers.get(uuid);
+            if (!managed?.process) return;
+            await new Promise((resolve) => setTimeout(resolve, 150));
+        }
+        const managed = this.servers.get(uuid);
+        if (managed?.process) {
+            throw new Error(`Timed out waiting for server ${uuid} to stop; the child process is still running.`);
+        }
+    }
+
+    private signalProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
+        if (!child.pid) return;
+        try {
+            if (process.platform !== 'win32') {
+                // Runtime processes are launched as detached process-group leaders, so this
+                // also terminates npm/yarn and the actual Node/Python/Java child process.
+                process.kill(-child.pid, signal);
+            } else {
+                child.kill(signal);
+            }
+        } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code !== 'ESRCH') {
+                try { child.kill(signal); } catch { /* process already exited */ }
+            }
         }
     }
 
@@ -578,12 +624,32 @@ process.exit(result.status === null ? 1 : result.status);
     }
 
     async startServer(serverId: number): Promise<void> {
+        const existingStart = this.startPromises.get(serverId);
+        if (existingStart) return existingStart;
+        if (this.shuttingDown) throw new Error('Panel is shutting down; new servers cannot be started.');
+
+        const startPromise = this.startServerInternal(serverId);
+        this.startPromises.set(serverId, startPromise);
+        try {
+            await startPromise;
+        } finally {
+            if (this.startPromises.get(serverId) === startPromise) this.startPromises.delete(serverId);
+        }
+    }
+
+    private async startServerInternal(serverId: number): Promise<void> {
         const [{ server, envMap }, defaultJavaSetting] = await Promise.all([
             this.loadServerContext(serverId),
             db.queryOne<{ value: string }>(
                 "SELECT value FROM settings WHERE `key` = 'settings:java:default_path'"
             ),
         ]);
+        if (server.status === 'suspended') {
+            throw new Error('Server is suspended and cannot be started.');
+        }
+        if (server.status === 'installing') {
+            throw new Error('Server installation is still in progress.');
+        }
         const managed = this.getOrCreateManaged(server.id, server.uuid, server.memory);
         if (managed.process && managed.state !== 'offline') {
             return;
@@ -652,6 +718,24 @@ process.exit(result.status === null ? 1 : result.status);
             this.appendLog(server.uuid, managed, `Starting Minecraft server using ${javaCheck.runtime.path} (Java ${javaCheck.runtime.rawVersion})`, 'daemon message');
         }
 
+        if (this.shuttingDown) {
+            throw new Error('Panel is shutting down; server startup was cancelled.');
+        }
+
+        // Re-read the database immediately before spawning. This closes the race where an
+        // admin suspends a server while its dependency installation is still running.
+        const latestServer = await db.queryOne<{ status: string | null }>(
+            'SELECT status FROM servers WHERE id = ?',
+            [serverId]
+        );
+        if (!latestServer) throw new Error('Server no longer exists.');
+        if (latestServer.status === 'suspended') {
+            throw new Error('Server was suspended during startup; launch cancelled.');
+        }
+        if (latestServer.status === 'installing') {
+            throw new Error('Server installation is still in progress; launch cancelled.');
+        }
+
         managed.state = 'starting';
         managed.stopRequested = false;
         managed.startedAt = Date.now();
@@ -665,6 +749,9 @@ process.exit(result.status === null ? 1 : result.status);
 
         const child = spawn(executable, launchArgs, {
             cwd: serverDir,
+            // Give each server its own process group. This lets stop/restart/shutdown
+            // terminate npm -> node and other wrapper/child processes together.
+            detached: process.platform !== 'win32',
             stdio: ['pipe', 'pipe', 'pipe'],
             env: {
                 ...envMap,
@@ -752,7 +839,7 @@ process.exit(result.status === null ? 1 : result.status);
                 clearTimeout(managed.stopTimer);
                 managed.stopTimer = null;
             }
-            const wasStopRequested = managed.stopRequested;
+            const wasStopRequested = managed.stopRequested || this.shuttingDown;
             managed.process = null;
             managed.state = 'offline';
             managed.startedAt = null;
@@ -804,60 +891,69 @@ process.exit(result.status === null ? 1 : result.status);
             return;
         }
 
+        const child = managed.process;
         managed.stopRequested = true;
         managed.state = 'stopping';
         this.emit(server.uuid, 'status', 'stopping');
+        if (managed.stopTimer) {
+            clearTimeout(managed.stopTimer);
+            managed.stopTimer = null;
+        }
 
         if (forceKill) {
-            managed.process.kill('SIGKILL');
+            this.appendLog(server.uuid, managed, 'Force-stopping server process tree...', 'daemon message');
+            this.signalProcessTree(child, 'SIGKILL');
+            await this.waitForOffline(server.uuid, 5000);
             return;
         }
 
         const softwareType = String(server.software_type || '').toLowerCase();
         const isGenericApplication = softwareType === 'nodejs' || softwareType === 'python';
 
-        // Generic Node.js/Python apps do not understand Minecraft's "stop" stdin command.
-        // Send SIGTERM first so application shutdown handlers can run, then force-kill only
-        // if the process has not exited within the grace period.
         if (isGenericApplication) {
-            if (managed.stopTimer) clearTimeout(managed.stopTimer);
-            this.appendLog(
-                server.uuid,
-                managed,
-                'Sending SIGTERM to application for graceful shutdown...',
-                'daemon message'
-            );
-            managed.process.kill('SIGTERM');
-            managed.stopTimer = setTimeout(() => {
-                if (managed.process) {
-                    this.appendLog(server.uuid, managed, 'Application did not exit after SIGTERM; sending SIGKILL...', 'daemon message');
-                    managed.process.kill('SIGKILL');
+            this.appendLog(server.uuid, managed, 'Sending SIGTERM to application for graceful shutdown...', 'daemon message');
+            this.signalProcessTree(child, 'SIGTERM');
+            try {
+                await this.waitForOffline(server.uuid, 10_000);
+                return;
+            } catch {
+                if (managed.process === child) {
+                    this.appendLog(server.uuid, managed, 'Graceful shutdown timed out; sending SIGKILL...', 'daemon message');
+                    this.signalProcessTree(child, 'SIGKILL');
                 }
-            }, 10_000);
-            return;
+                await this.waitForOffline(server.uuid, 5000);
+                return;
+            }
         }
 
         const stopCmd = server.config_stop || 'stop';
         try {
-            if (managed.process.stdin?.writable) {
-                managed.process.stdin.write(stopCmd + '\n');
-            }
+            const stdin = child.stdin;
+            if (stdin?.writable) stdin.write(stopCmd + '\n');
         } catch {
-            // ignore
+            // The process may already be closing.
         }
 
-        if (managed.stopTimer) clearTimeout(managed.stopTimer);
-        managed.stopTimer = setTimeout(() => {
-            if (managed.process) {
+        try {
+            await this.waitForOffline(server.uuid, 15_000);
+            return;
+        } catch {
+            if (managed.process === child) {
                 this.appendLog(server.uuid, managed, 'Graceful stop timed out; sending SIGTERM...', 'daemon message');
-                managed.process.kill('SIGTERM');
-                setTimeout(() => {
-                    if (managed.process) {
-                        managed.process.kill('SIGKILL');
-                    }
-                }, 5000);
+                this.signalProcessTree(child, 'SIGTERM');
             }
-        }, 15000);
+        }
+
+        try {
+            await this.waitForOffline(server.uuid, 5000);
+            return;
+        } catch {
+            if (managed.process === child) {
+                this.appendLog(server.uuid, managed, 'Process did not exit after SIGTERM; sending SIGKILL...', 'daemon message');
+                this.signalProcessTree(child, 'SIGKILL');
+            }
+        }
+        await this.waitForOffline(server.uuid, 5000);
     }
 
     sendCommand(uuid: string, command: string): void {
@@ -870,14 +966,25 @@ process.exit(result.status === null ? 1 : result.status);
     }
 
     async stopAllServers(): Promise<void> {
-        const promises: Promise<void>[] = [];
-        for (const managed of this.servers.values()) {
-            if (managed.process) {
-                promises.push(this.stopServer(managed.serverId, false));
+        this.shuttingDown = true;
+        // Let any dependency installation/startup in progress observe the shutdown flag
+        // before collecting the processes that must be stopped.
+        await Promise.allSettled(Array.from(this.startPromises.values()));
+        const activeServers = Array.from(this.servers.values()).filter((managed) => Boolean(managed.process));
+        await Promise.allSettled(activeServers.map(async (managed) => {
+            await this.stopServer(managed.serverId, false);
+            try {
+                await this.waitForOffline(managed.uuid, 25_000);
+            } catch {
+                const child = managed.process;
+                if (child) {
+                    this.appendLog(managed.uuid, managed, 'Shutdown grace period expired; force-stopping the server process group.', 'daemon message');
+                    this.signalProcessTree(child, 'SIGKILL');
+                    await this.waitForOffline(managed.uuid, 5_000).catch(() => undefined);
+                }
             }
-        }
-        await Promise.allSettled(promises);
-        await Promise.allSettled(Array.from(this.servers.values()).map((m) => this.flushLogFile(m)));
+        }));
+        await Promise.allSettled(Array.from(this.servers.values()).map((managed) => this.flushLogFile(managed)));
     }
 
     private async sampleAllServers(): Promise<void> {

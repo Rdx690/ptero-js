@@ -123,7 +123,7 @@ async function bootstrap() {
     const httpServer = http.createServer(app);
     httpServer.requestTimeout = 0;
     httpServer.headersTimeout = 60000;
-    attachWebSocketServer(httpServer);
+    const wsServer = attachWebSocketServer(httpServer);
 
     processManager.startMonitor();
     startScheduler();
@@ -135,13 +135,21 @@ async function bootstrap() {
         });
     });
 
+    let shutdownStarted = false;
     const shutdown = async () => {
+        if (shutdownStarted) return;
+        shutdownStarted = true;
         logger.info('Graceful shutdown initiated...');
         stopScheduler();
         processManager.stopMonitor();
+
+        // Close upgraded console sockets so the HTTP/WebSocket server can drain cleanly.
+        for (const client of wsServer.clients) client.terminate();
+        await new Promise<void>((resolve) => wsServer.close(() => resolve()));
+
         await processManager.stopAllServers();
         await playitManager.stopAllFallbackProcesses();
-        httpServer.close();
+        await new Promise<void>((resolve) => httpServer.close(() => resolve()));
         await db.close();
         process.exit(0);
     };
