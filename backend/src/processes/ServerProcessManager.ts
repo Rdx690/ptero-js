@@ -446,8 +446,8 @@ process.exit(result.status === null ? 1 : result.status);
             this.ensureYarnCompatibilityShim(serverDir, server, managed);
             const packageLock = path.join(serverDir, 'package-lock.json');
             const args = packageLock && fs.existsSync(packageLock)
-                ? ['ci', '--no-audit', '--no-fund']
-                : ['install', '--no-audit', '--no-fund'];
+                ? ['ci', '--legacy-peer-deps', '--no-audit', '--no-fund']
+                : ['install', '--legacy-peer-deps', '--no-audit', '--no-fund'];
             if (fs.existsSync(path.join(serverDir, 'yarn.lock')) && !fs.existsSync(packageLock)) {
                 this.appendLog(server.uuid, managed, 'yarn.lock detected; npm will install from package.json (Yarn lockfile is not consumed by npm).', 'install output');
             }
