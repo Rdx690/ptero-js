@@ -632,7 +632,7 @@ process.exit(result.status === null ? 1 : result.status);
                 if (!['python', 'python3', 'python3.10', 'python3.11', 'python3.12', 'python3.13'].includes(path.basename(executable))) throw new Error('Python startup must use python or python3.');
                 const requirementsPath = path.join(serverDir, 'requirements.txt');
                 const venvPython = path.join(serverDir, '.venv', 'bin', 'python');
-                if (!fs.existsSync(path.join(serverDir, String(envMap.STARTUP_FILE || 'main.py'))) || (fs.existsSync(requirementsPath) && !fs.existsSync(venvPython))) await this.installServer(serverId);
+                if (!fs.existsSync(path.join(serverDir, String(envMap.STARTUP_FILE || 'main.py'))) || !fs.existsSync(venvPython)) await this.installServer(serverId);
                 if (fs.existsSync(venvPython)) executable = venvPython;
             }
         } else {
