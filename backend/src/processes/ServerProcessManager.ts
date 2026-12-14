@@ -462,19 +462,21 @@ process.exit(result.status === null ? 1 : result.status);
         }
 
         const requirements = path.join(serverDir, 'requirements.txt');
-        if (!fs.existsSync(requirements)) {
-            this.appendLog(server.uuid, managed, 'No requirements.txt found; skipping Python dependency installation.', 'install output');
-            return;
-        }
         const python = process.env.PYTHON_BINARY || 'python3';
         const venvPython = path.join(serverDir, '.venv', 'bin', 'python');
+        // Always create an isolated per-server environment, even when the project
+        // has no requirements.txt yet. This lets users install bot packages safely.
         if (!fs.existsSync(venvPython)) {
             await this.runInstallCommand(server, managed, serverDir, python, ['-m', 'venv', '.venv'], 'Python virtual environment setup');
         }
         if (!fs.existsSync(venvPython)) {
-            throw new Error('Python virtual environment was not created. Install the OS python3-venv package and retry.');
+            throw new Error('Python virtual environment was not created. The host must provide Python 3 with venv support.');
         }
-        await this.runInstallCommand(server, managed, serverDir, venvPython, ['-m', 'pip', 'install', '-r', 'requirements.txt'], 'Python requirements installation');
+        if (fs.existsSync(requirements)) {
+            await this.runInstallCommand(server, managed, serverDir, venvPython, ['-m', 'pip', 'install', '-r', 'requirements.txt'], 'Python requirements installation');
+        } else {
+            this.appendLog(server.uuid, managed, 'No requirements.txt found; isolated Python environment is ready.', 'install output');
+        }
         const extraPackages = String(envMap.PYTHON_PACKAGES || '').trim();
         if (extraPackages) {
             const packages = parseCommandArgs(extraPackages);
