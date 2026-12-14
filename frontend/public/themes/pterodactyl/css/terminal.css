@@ -1,105 +1,49 @@
-/*Design for Terminal*/
-@import url('https://fonts.googleapis.com/css?family=Source+Code+Pro');
-
-#terminal-body {
-    background: rgb(26, 26, 26);
-    margin: 0;
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-}
-
+/* VFX PteroJS terminal — dark glass console, compatible with existing terminal DOM. */
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+#terminal-body { background: #080f1c; margin: 0; width: 100%; height: 100%; overflow: hidden; }
 #terminal {
-    font-family: 'Source Code Pro', monospace;
-    color: rgb(223, 223, 223);
-    background: rgb(26, 26, 26);
-    font-size: 12px;
-    line-height: 14px;
-    padding: 10px 10px 0;
-    box-sizing: border-box;
-    height: 500px;
-    max-height: 500px;
-    overflow-y: auto;
-    overflow-x: hidden;
-    border-radius: 5px 5px 0 0;
+  box-sizing: border-box; width: 100%; height: 500px; max-height: 500px; overflow-y: auto; overflow-x: hidden;
+  padding: 14px 16px 10px; border: 1px solid rgba(105,145,205,.2); border-bottom: 0;
+  border-radius: 13px 13px 0 0; background: radial-gradient(ellipse at 8% 0%, rgba(40,100,190,.12), transparent 42%), #080f1c;
+  color: #d7e5f7; font: 12px/1.65 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+  scrollbar-color: #314b70 #0b1525; scrollbar-width: thin;
 }
-
-#terminal > .cmd {
-    padding: 1px 0;
-    word-wrap: break-word;
-    white-space: pre-wrap;
-}
-
+#terminal > .cmd { padding: 2px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 #terminal_input {
-    width: 100%;
-    background: rgb(26, 26, 26);
-    border-radius: 0 0 5px 5px;
-    padding: 0 0 0 10px !important;
+  box-sizing: border-box; width: 100%; padding: 9px 14px !important; border: 1px solid rgba(105,145,205,.2);
+  border-top: 1px solid rgba(105,145,205,.12); border-radius: 0 0 13px 13px; background: #0d192b;
 }
-
 .terminal_input--input, .terminal_input--prompt {
-    font-family: 'Source Code Pro', monospace;
-    margin-bottom: 0;
-    border: 0 !important;
-    background: transparent !important;
-    color: rgb(223, 223, 223);
-    font-size: 12px;
-    padding: 1px 0 4px !important;
+  margin: 0; padding: 3px 0 !important; border: 0 !important; outline: none !important;
+  background: transparent !important; color: #e5efff; font: 12px/1.5 'JetBrains Mono', ui-monospace, monospace;
 }
-.terminal_input--input {
-    margin-left: 6px;
-    line-height: 1;
-    outline: none !important;
-}
-
+.terminal_input--prompt { color: #58d6b1; font-weight: 700; }
+.terminal_input--input { margin-left: 7px; }
 .terminal-notify {
-    position: absolute;
-    right: 30px;
-    bottom: 30px;
-    padding: 3.5px 7px;
-    border-radius: 3px;
-    background: #fff;
-    color: #000;
-    opacity: .5;
-    font-size: 16px;
-    cursor: pointer;
-    z-index: 10;
+  position: absolute; right: 18px; bottom: 18px; z-index: 10; padding: 6px 9px;
+  border: 1px solid rgba(120,160,220,.25); border-radius: 8px; background: #172943; color: #dceaff;
+  opacity: .8; font-size: 13px; cursor: pointer; transition: opacity .16s ease, transform .16s ease;
 }
-
-.terminal-notify:hover {
-    opacity: .9;
+.terminal-notify:hover { opacity: 1; transform: translateY(-1px); }
+#terminal::-webkit-scrollbar { width: 8px; }
+#terminal::-webkit-scrollbar-track { background: #0b1525; }
+#terminal::-webkit-scrollbar-thumb { background: #314b70; border-radius: 8px; }
+.ansi-black-fg { color:#172033; } .ansi-red-fg { color:#ff647c; } .ansi-green-fg { color:#53d69a; }
+.ansi-yellow-fg { color:#f7c66a; } .ansi-blue-fg { color:#73a7ff; } .ansi-magenta-fg { color:#d69bff; }
+.ansi-cyan-fg { color:#54d9ed; } .ansi-white-fg { color:#e7eef8; }
+.ansi-bright-black-fg { color:#71839e; } .ansi-bright-red-fg { color:#ff8294; }
+.ansi-bright-green-fg { color:#79e8b4; } .ansi-bright-yellow-fg { color:#ffdc8a; }
+.ansi-bright-blue-fg { color:#9bc0ff; } .ansi-bright-magenta-fg { color:#e2b6ff; }
+.ansi-bright-cyan-fg { color:#86eafa; } .ansi-bright-white-fg { color:#fff; }
+.ansi-black-bg { background:#172033; } .ansi-red-bg { background:#7f2638; }
+.ansi-green-bg { background:#14583f; } .ansi-yellow-bg { background:#76531b; }
+.ansi-blue-bg { background:#214d8a; } .ansi-magenta-bg { background:#60317e; }
+.ansi-cyan-bg { background:#155b69; } .ansi-white-bg { background:#e7eef8; color:#172033; }
+.ansi-bright-black-bg { background:#34445c; } .ansi-bright-red-bg { background:#a9364d; }
+.ansi-bright-green-bg { background:#1e7655; } .ansi-bright-yellow-bg { background:#8d6726; }
+.ansi-bright-blue-bg { background:#2d65ae; } .ansi-bright-magenta-bg { background:#75419a; }
+.ansi-bright-cyan-bg { background:#1c7182; } .ansi-bright-white-bg { background:#fff; color:#172033; }
+@media (max-width: 767px) {
+  #terminal { height: 56vh; min-height: 280px; max-height: 560px; padding: 11px; font-size: 11px; }
+  #terminal_input { padding: 8px 10px !important; }
 }
-
-.ansi-black-fg { color: rgb(0, 0, 0); }
-.ansi-red-fg { color: rgb(166, 0, 44); }
-.ansi-green-fg { color: rgb(55, 106, 27); }
-.ansi-yellow-fg { color: rgb(241, 133, 24); }
-.ansi-blue-fg { color: rgb(17, 56, 163); }
-.ansi-magenta-fg { color: rgb(67, 0, 117); }
-.ansi-cyan-fg { color: rgb(18, 95, 105); }
-.ansi-white-fg { color: rgb(255, 255, 255); }
-.ansi-bright-black-fg { color: rgb(51, 51, 51); }
-.ansi-bright-red-fg { color: rgb(223, 45, 39); }
-.ansi-bright-green-fg { color: rgb(105, 175, 45); }
-.ansi-bright-yellow-fg { color: rgb(254, 232, 57); }
-.ansi-bright-blue-fg { color: rgb(68, 145, 240); }
-.ansi-bright-magenta-fg { color: rgb(151, 50, 174); }
-.ansi-bright-cyan-fg{ color: rgb(37, 173, 98); }
-.ansi-bright-white-fg { color: rgb(208, 208, 208); }
-
-.ansi-black-bg { background: rgb(0, 0, 0); }
-.ansi-red-bg { background: rgb(166, 0, 44); }
-.ansi-green-bg { background: rgb(55, 106, 27); }
-.ansi-yellow-bg { background: rgb(241, 133, 24); }
-.ansi-blue-bg { background: rgb(17, 56, 163); }
-.ansi-magenta-bg { background: rgb(67, 0, 117); }
-.ansi-cyan-bg { background: rgb(18, 95, 105); }
-.ansi-white-bg { background: rgb(255, 255, 255); }
-.ansi-bright-black-bg { background: rgb(51, 51, 51); }
-.ansi-bright-red-bg { background: rgb(223, 45, 39); }
-.ansi-bright-green-bg { background: rgb(105, 175, 45); }
-.ansi-bright-yellow-bg { background: rgb(254, 232, 57); }
-.ansi-bright-blue-bg { background: rgb(68, 145, 240); }
-.ansi-bright-magenta-bg { background: rgb(151, 50, 174); }
-.ansi-bright-cyan-bg { background: rgb(37, 173, 98); }
-.ansi-bright-white-bg { background: rgb(208, 208, 208); }
