@@ -281,11 +281,12 @@ class ServerProcessManager {
 
     private appendLog(uuid: string, managed: ManagedServer, line: string, wsEvent = 'console output'): void {
         const clean = line.replace(/\r?\n$/, '');
-        managed.logs.push(clean);
+        const timestamped = `${new Date().toISOString()} ${clean}`;
+        managed.logs.push(timestamped);
         if (managed.logs.length > MAX_LOG_BUFFER) {
             managed.logs.shift();
         }
-        managed.pendingFileLogs.push(clean + '\n');
+        managed.pendingFileLogs.push(timestamped + '\n');
         if (managed.pendingFileLogs.length >= LOG_FLUSH_BATCH_SIZE) {
             void this.flushLogFile(managed);
         } else if (!managed.logFlushTimer) {
@@ -615,12 +616,7 @@ process.exit(result.status === null ? 1 : result.status);
         if (managed.state !== 'starting') return;
         managed.state = 'running';
         this.emit(uuid, 'status', 'running');
-        this.appendLog(
-            uuid,
-            managed,
-            formatJtgConsoleLine('Server marked as running!'),
-            'console output'
-        );
+        // State is reported separately; keep the terminal reserved for real process output.
     }
 
     async startServer(serverId: number): Promise<void> {
@@ -740,12 +736,10 @@ process.exit(result.status === null ? 1 : result.status);
         managed.stopRequested = false;
         managed.startedAt = Date.now();
         this.emit(server.uuid, 'status', 'starting');
-        this.appendLog(
-            server.uuid,
-            managed,
-            formatJtgConsoleLine(`Starting ${isGeneric ? (softwareType === 'nodejs' ? 'Node.js' : 'Python') : 'Java'} server runtime...`),
-            'console output'
-        );
+        // Each process gets a clean console session so previous-run output is not replayed.
+        await this.flushLogFile(managed);
+        managed.logs = [];
+        await fs.promises.writeFile(path.join(config.paths.logsDir, `server-${server.uuid}.log`), '');
 
         const child = spawn(executable, launchArgs, {
             cwd: serverDir,
@@ -809,12 +803,12 @@ process.exit(result.status === null ? 1 : result.status);
         child.stdout?.on('data', createChunkHandler(false));
         child.stderr?.on('data', createChunkHandler(true));
 
-        // Fallback: transition starting -> running if process stays alive > 5s and emits logs
-        setTimeout(() => {
+        // Mark running only after the operating system confirms the child process spawned.
+        child.once('spawn', () => {
             if (managed.process === child && managed.state === 'starting') {
                 this.markServerRunning(server.uuid, managed);
             }
-        }, 5000);
+        });
 
         child.on('error', (err) => {
             this.appendLog(server.uuid, managed, `Process error: ${err.message}`, 'daemon error');
