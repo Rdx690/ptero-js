@@ -10,6 +10,7 @@ import { ensureCsrfCookie, formatApiError, getCookieOptions, sha256Hex } from '.
 import { logActivity } from '../services/activityService';
 import { processManager } from '../processes/ServerProcessManager';
 import { verifyTotpCode } from '../utils/totp';
+import { logger } from '../utils/logger';
 
 const router = Router();
 
