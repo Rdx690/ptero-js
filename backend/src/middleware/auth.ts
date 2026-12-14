@@ -127,12 +127,16 @@ export async function attachSessionUser(req: Request, _res: Response, next: Next
         if (authHeader && authHeader.startsWith('Bearer ')) {
             const rawToken = authHeader.slice(7).trim();
             if (rawToken.startsWith('ptlc_') || rawToken.startsWith('ptla_')) {
+                const expectedKeyType = rawToken.startsWith('ptlc_') ? 1 : 2;
                 const body = rawToken.slice(5);
                 const identifier = body.slice(0, 16);
                 const secret = body.slice(16);
                 if (identifier && secret) {
                     const keyRow = await db.queryOne<any>('SELECT * FROM api_keys WHERE identifier = ?', [identifier]);
-                    if (keyRow && keyRow.token === sha256Hex(secret)) {
+                    // Pterodactyl uses distinct Client (ptlc_) and Application (ptla_)
+                    // credentials. Do not authenticate a token when its prefix disagrees
+                    // with the key type stored in the database.
+                    if (keyRow && Number(keyRow.key_type) === expectedKeyType && keyRow.token === sha256Hex(secret)) {
                         if (!keyRow.expires_at || new Date(keyRow.expires_at) > new Date()) {
                             const user = await db.queryOne<AuthUser>('SELECT * FROM users WHERE id = ?', [keyRow.user_id]);
                             if (user) {
