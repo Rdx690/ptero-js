@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import { Request, Response, Router } from 'express';
 import rateLimit from 'express-rate-limit';
@@ -6,7 +8,9 @@ import { config } from '../config/index';
 import { db } from '../database/connection';
 import { ensureCsrfCookie, formatApiError, getCookieOptions, sha256Hex } from '../middleware/auth';
 import { logActivity } from '../services/activityService';
+import { processManager } from '../processes/ServerProcessManager';
 import { verifyTotpCode } from '../utils/totp';
+import { logger } from '../utils/logger';
 
 const router = Router();
 
@@ -157,6 +161,136 @@ router.post('/auth/setup', authLimiter, async (req: Request, res: Response) => {
         subjectId: newUserId,
     });
 
+    res.redirect('/');
+});
+
+
+router.get('/auth/register', (req: Request, res: Response) => {
+    if (req.user) {
+        res.redirect('/');
+        return;
+    }
+    const csrfToken = ensureCsrfCookie(req, res, true);
+    res.setHeader('Cache-Control', 'no-store');
+    res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Create account</title><style>
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#101827;color:#e5edf7;font:15px system-ui;padding:20px}
+    main{width:min(440px,100%);background:#1b293b;border:1px solid #33465e;border-radius:18px;padding:26px;box-shadow:0 20px 70px #0006}
+    h1{margin:0 0 8px;font-size:26px}p{color:#aebdd0;margin:0 0 22px}.grid{display:grid;gap:13px}
+    label{display:grid;gap:6px;color:#cbd5e1;font-size:13px}input,select{width:100%;padding:12px;border:1px solid #40536b;border-radius:9px;background:#111d2d;color:white;font:inherit}
+    button{padding:13px;border:0;border-radius:9px;background:#3478f6;color:white;font-weight:700;font-size:15px;margin-top:8px}
+    .error{color:#ffb4b4;background:#572b35;padding:10px;border-radius:8px;margin-bottom:12px}.small{font-size:12px;color:#9eafc4;margin-top:15px}
+    a{color:#80b5ff}
+    </style></head><body><main><h1>Create your account</h1><p>Register and get one free server.</p>
+    <form class="grid" method="post" action="/auth/register">
+    <input type="hidden" name="_token" value="${csrfToken}">
+    <label>Your name<input name="name" required maxlength="64" autocomplete="name"></label>
+    <label>Username<input name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]+" autocomplete="username"></label>
+    <label>Email<input type="email" name="email" required maxlength="191" autocomplete="email"></label>
+    <label>Password<input type="password" name="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+    <label>Confirm password<input type="password" name="password_confirmation" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+    <label>Server name<input name="server_name" required minlength="3" maxlength="50" pattern="[A-Za-z0-9 _.-]+" placeholder="My Node Bot"></label>
+    <label>Runtime<select name="runtime" required><option value="nodejs">Node.js</option><option value="python">Python</option></select></label>
+    <button type="submit">Create account & free server</button></form>
+    <div class="small">Free plan: 1 server · 2 GB RAM · 5 GB disk · 180% CPU</div><div class="small">Already registered? <a href="/auth/login">Sign in</a></div>
+    </main></body></html>`);
+});
+
+router.post('/auth/register', authLimiter, async (req: Request, res: Response) => {
+    if (req.user) {
+        res.redirect('/');
+        return;
+    }
+    const name = String(req.body?.name || '').trim().slice(0, 64);
+    const username = String(req.body?.username || '').trim().toLowerCase();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const confirmation = String(req.body?.password_confirmation || '');
+    const serverName = String(req.body?.server_name || '').trim();
+    const runtime = String(req.body?.runtime || 'nodejs').toLowerCase();
+
+    const fail = (message: string, status = 400) => {
+        res.status(status).type('html').send(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font:16px system-ui;background:#101827;color:#fff;padding:28px"><h2>Registration failed</h2><p>${message.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!) )}</p><a style="color:#80b5ff" href="/auth/register">Try again</a></body>`);
+    };
+
+    if (!name || !/^[a-z0-9._-]{3,32}$/.test(username) ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 191 ||
+        password.length < 8 || password.length > 128 || password !== confirmation ||
+        !/^[A-Za-z0-9 _.-]{3,50}$/.test(serverName) || !['nodejs', 'python'].includes(runtime)) {
+        fail('Check your name, username, email, password, server name and runtime. Password must be at least 8 characters.');
+        return;
+    }
+
+    const duplicate = await db.queryOne<any>('SELECT id FROM users WHERE LOWER(email) = ? OR LOWER(username) = ?', [email, username]);
+    if (duplicate) {
+        fail('That email or username is already registered.', 409);
+        return;
+    }
+    // Verify that this single-node panel can actually provision the requested runtime before creating an account.
+    const node = await db.queryOne<any>('SELECT * FROM nodes WHERE id = 1');
+    const egg = await db.queryOne<any>("SELECT * FROM eggs WHERE software_type = ? ORDER BY id ASC LIMIT 1", [runtime]);
+    const allocation = await db.queryOne<any>('SELECT * FROM allocations WHERE node_id = 1 AND server_id IS NULL ORDER BY port ASC LIMIT 1');
+    if (!node || !egg || !allocation) {
+        fail(!egg ? `No ${runtime === 'nodejs' ? 'Node.js' : 'Python'} egg is configured by the administrator.` : 'No free server allocation is available. Please contact the administrator.');
+        return;
+    }
+
+    const existing = await db.queryOne<any>('SELECT id FROM users WHERE LOWER(email) = ? OR LOWER(username) = ?', [email, username]);
+    if (existing) {
+        fail('That email or username is already registered.', 409);
+        return;
+    }
+
+    const hash = await bcrypt.hash(password, 12);
+    const userResult = await db.execute(
+        `INSERT INTO users (uuid, username, email, name_first, name_last, password, language, root_admin, gravatar)
+         VALUES (?, ?, ?, ?, ?, ?, 'en', 0, 1)`,
+        [crypto.randomUUID(), username, email, name, name, hash]
+    );
+    const userId = Number(userResult.insertId);
+    if (!userId) {
+        fail('Could not create the user account. Please try again.', 500);
+        return;
+    }
+
+    const uuid = crypto.randomUUID();
+    const uuidShort = uuid.split('-')[0];
+    let serverId = 0;
+    try {
+        const created = await db.execute(
+            `INSERT INTO servers (
+                uuid, uuidShort, node_id, name, description, status, skip_scripts, owner_id,
+                memory, swap, disk, io, cpu, oom_disabled, allocation_id, nest_id, egg_id,
+                startup, image, allocation_limit, database_limit, backup_limit, installed_at
+            ) VALUES (?, ?, 1, ?, ?, 'installing', 0, ?, 2048, 0, 5120, 500, 180, 0, ?, ?, ?, ?, ?, 1, 0, 0, NULL)`,
+            [uuid, uuidShort, serverName, 'Free registration server', userId, allocation.id, egg.nest_id, egg.id, egg.startup,
+             runtime === 'python' ? 'python:3.12' : 'node:22']
+        );
+        serverId = Number(created.insertId);
+        if (!serverId) throw new Error('Server record could not be created.');
+        const claimed = await db.execute('UPDATE allocations SET server_id = ? WHERE id = ? AND server_id IS NULL', [serverId, allocation.id]);
+        if (claimed.affectedRows !== 1) throw new Error('The selected allocation was claimed by another registration. Please try again.');
+        const variables = await db.query<any>('SELECT * FROM egg_variables WHERE egg_id = ?', [egg.id]);
+        for (const variable of variables) {
+            await db.execute('INSERT INTO server_variables (server_id, variable_id, variable_value) VALUES (?, ?, ?)',
+                [serverId, variable.id, variable.default_value]);
+        }
+        fs.mkdirSync(path.join(config.paths.serversDir, uuid), { recursive: true });
+    } catch (error) {
+        if (serverId) {
+            await db.execute('UPDATE allocations SET server_id = NULL WHERE server_id = ?', [serverId]).catch(() => {});
+            await db.execute('DELETE FROM server_variables WHERE server_id = ?', [serverId]).catch(() => {});
+            await db.execute('DELETE FROM servers WHERE id = ?', [serverId]).catch(() => {});
+        }
+        await db.execute('DELETE FROM users WHERE id = ?', [userId]).catch(() => {});
+        fail(`Server provisioning failed: ${(error as Error).message}`, 500);
+        return;
+    }
+
+    await createSessionForUser(req, res, userId);
+    await logActivity({ event: 'auth:register', ip: req.ip, actorId: userId, subjectType: 'server', subjectId: serverId });
+    processManager.installServer(serverId).catch((error) => {
+        logger.error('Free registration server installation failed', { serverId, error: String(error) });
+    });
     res.redirect('/');
 });
 
