@@ -408,10 +408,16 @@ class ServerProcessManager {
         const source = `#!/usr/bin/env node
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
-const filtered = args.filter((arg) => !['--frozen-lockfile', '--immutable', '--non-interactive', '--pure-lockfile'].includes(arg));
+// Yarn-only flags must not be forwarded to npm. The npm-backed shim must
+// apply the same peer-dependency policy as the panel's native Node installer.
+const filtered = args.filter((arg) => ![
+    '--frozen-lockfile', '--immutable', '--non-interactive', '--pure-lockfile', '--ignore-engines'
+].includes(arg));
 let npmArgs;
-if (filtered.length === 0 || filtered[0] === 'install') npmArgs = ['install', ...filtered.slice(1)];
-else if (filtered[0] === 'add') npmArgs = ['install', '--save', ...filtered.slice(1)];
+if (filtered.length === 0 || filtered[0] === 'install' || filtered[0] === 'ci') {
+    const command = filtered[0] === 'ci' ? 'ci' : 'install';
+    npmArgs = [command, '--legacy-peer-deps', ...filtered.slice(1)];
+} else if (filtered[0] === 'add') npmArgs = ['install', '--save', '--legacy-peer-deps', ...filtered.slice(1)];
 else if (filtered[0] === 'remove' || filtered[0] === 'uninstall') npmArgs = ['uninstall', ...filtered.slice(1)];
 else if (filtered[0] === 'run') npmArgs = ['run', ...filtered.slice(1)];
 else if (filtered[0] === '--version' || filtered[0] === '-v') { console.log('1.22.22-compatible npm shim'); process.exit(0); }
