@@ -1,0 +1,17 @@
+/* VFX visual layer for the React client panel (loaded by wrapper.ejs). */
+:root{color-scheme:dark;--vfx-bg:#080510;--vfx-card:#171126;--vfx-card-2:#211638;--vfx-border:rgba(192,132,252,.22);--vfx-purple:#a855f7;--vfx-cyan:#22d3ee}
+html,body{background:radial-gradient(ellipse at 50% -12%,rgba(124,58,237,.18),transparent 46%),#080510!important;color:#f2eaff}
+body{min-height:100vh}
+#app{min-height:100vh}
+#app .bg-neutral-950,#app .bg-neutral-900,#app .bg-neutral-800{background-color:#100b1b!important}
+#app .bg-neutral-700,#app .bg-neutral-600{background:linear-gradient(145deg,#211638,#171126)!important}
+#app .border-neutral-700,#app .border-neutral-600,#app .border-neutral-800{border-color:var(--vfx-border)!important}
+#app .text-neutral-100,#app .text-neutral-200,#app .text-neutral-300{color:#f2eaff!important}
+#app .text-neutral-400,#app .text-neutral-500{color:#b6a8ca!important}
+#app button.bg-primary,#app button[class*="bg-blue"],#app a[class*="bg-blue"]{background:linear-gradient(110deg,#9333ea,#6d28d9 55%,#2563eb)!important}
+#app input,#app select,#app textarea{background:#100b1b!important;color:#f5edff!important;border-color:rgba(192,132,252,.32)!important}
+#app input:focus,#app select:focus,#app textarea:focus{border-color:#c084fc!important;box-shadow:0 0 0 3px rgba(168,85,247,.16)!important}
+#app a{color:#d8b4fe}
+#app .rounded-lg,#app .rounded-xl{border-color:var(--vfx-border)}
+#terminal{background:radial-gradient(ellipse at 10% 0%,rgba(168,85,247,.15),transparent 42%),#090714!important;color:#f0e7ff!important}
+@media(max-width:767px){#app{overflow-x:hidden}#app .container{max-width:100%}}
