@@ -5,7 +5,7 @@ import { ServerEggVariable } from '@/api/server/types';
 
 interface Response {
     invocation: string;
-    rawStartupCommand: string;
+    rawStartupCommand?: string;
     variables: ServerEggVariable[];
     dockerImages: Record<string, string>;
 }
