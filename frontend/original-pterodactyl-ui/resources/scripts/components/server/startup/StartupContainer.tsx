@@ -15,6 +15,7 @@ import Input from '@/components/elements/Input';
 import setSelectedDockerImage from '@/api/server/setSelectedDockerImage';
 import InputSpinner from '@/components/elements/InputSpinner';
 import useFlash from '@/plugins/useFlash';
+import FlashMessageRender from '@/components/FlashMessageRender';
 import Button from '@/components/elements/Button';
 import updateStartupCommand from '@/api/server/updateStartupCommand';
 
@@ -107,6 +108,7 @@ const StartupContainer = () => {
         <ServerContentBlock title={'Startup Settings'} showFlashKey={'startup:image'}>
             <div css={tw`md:flex`}>
                 <TitledGreyBox title={'Startup Command'} css={tw`flex-1`}>
+                    <FlashMessageRender byKey={'startup:command'} className='mb-2' />
                     <div css={tw`px-1 py-2`}>
                         <p css={tw`text-xs text-neutral-300 mb-2`}>Node.js and Python startup command. Changes are saved for future restarts.</p>
                         <textarea
