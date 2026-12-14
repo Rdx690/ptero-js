@@ -1392,11 +1392,11 @@ router.put('/servers/:server/startup', requireServerAccess('startup.update'), as
     }
     const egg = await db.queryOne<{ software_type: string }>('SELECT software_type FROM eggs WHERE id = ?', [server.egg_id]);
     const runtime = String(egg?.software_type || '').toLowerCase();
-    if (runtime === 'nodejs' && !/^(node|npm|npm\.cmd|pnpm|yarn)(\\s|$)/.test(startup)) {
+    if (runtime === 'nodejs' && !/^(node|npm|npm\.cmd|pnpm|yarn)(\s|$)/.test(startup)) {
         res.status(422).json(formatApiError(422, 'ValidationException', 'Node.js startup must begin with node, npm, pnpm, or yarn.'));
         return;
     }
-    if (runtime === 'python' && !/^(python|python3|python3\.1[0-3])(\\s|$)/.test(startup)) {
+    if (runtime === 'python' && !/^(python|python3|python3\.1[0-3])(\s|$)/.test(startup)) {
         res.status(422).json(formatApiError(422, 'ValidationException', 'Python startup must begin with python or python3.'));
         return;
     }
