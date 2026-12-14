@@ -121,6 +121,87 @@ router.get('/api/application/nodes', async (_req: Request, res: Response) => {
     res.json(paginateList(items, items.length, 1, 50));
 });
 
+// Read-only Application API resources used by Pterodactyl-compatible provisioning bots.
+router.get('/api/application/locations', async (_req: Request, res: Response) => {
+    const rows = await db.query<any>('SELECT id, short, long FROM locations ORDER BY id ASC');
+    const items = rows.map((row) => ({ object: 'location', attributes: { id: row.id, short: row.short, long: row.long } }));
+    res.json(paginateList(items, items.length, 1, 100));
+});
+
+router.get('/api/application/nests', async (req: Request, res: Response) => {
+    const page = Math.max(1, Number(req.query.page || 1));
+    const perPage = Math.min(100, Math.max(1, Number(req.query.per_page || 50)));
+    const offset = (page - 1) * perPage;
+    const total = await db.queryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM nests');
+    const rows = await db.query<any>('SELECT id, uuid, author, name, description FROM nests ORDER BY id ASC LIMIT ? OFFSET ?', [perPage, offset]);
+    const items = rows.map((row) => ({ object: 'nest', attributes: row }));
+    res.json(paginateList(items, total?.cnt || 0, page, perPage));
+});
+
+router.get('/api/application/nests/:nestId/eggs', async (req: Request, res: Response) => {
+    const nestId = Number(req.params.nestId);
+    if (!Number.isSafeInteger(nestId) || nestId < 1) {
+        res.status(422).json(formatApiError(422, 'ValidationException', 'Invalid nest ID.'));
+        return;
+    }
+    const rows = await db.query<any>('SELECT * FROM eggs WHERE nest_id = ? ORDER BY id ASC', [nestId]);
+    const includeVariables = String(req.query.include || '').split(',').includes('variables');
+    const items = await Promise.all(rows.map(async (egg) => {
+        let variables: any[] = [];
+        if (includeVariables) {
+            variables = await db.query<any>(
+                'SELECT id, name, description, env_variable, default_value, user_viewable, user_editable, rules FROM egg_variables WHERE egg_id = ? ORDER BY id ASC',
+                [egg.id]
+            );
+        }
+        let dockerImages: any = egg.docker_images;
+        try { dockerImages = JSON.parse(egg.docker_images || '{}'); } catch { /* retain stored value */ }
+        return {
+            object: 'egg',
+            attributes: {
+                id: egg.id, uuid: egg.uuid, nest: egg.nest_id, author: egg.author, name: egg.name,
+                description: egg.description, features: egg.features ? String(egg.features).split(',').filter(Boolean) : [],
+                docker_image: typeof dockerImages === 'string' ? dockerImages : (Object.values(dockerImages || {})[0] || ''),
+                docker_images: dockerImages, startup: egg.startup,
+                config: { files: egg.config_files || '{}', startup: egg.config_startup || '{}', logs: egg.config_logs || '{}' },
+                script: { privileged: false, install: egg.script_install || null },
+                relationships: includeVariables ? { variables: { object: 'list', data: variables.map((v) => ({ object: 'egg_variable', attributes: v })) } } : undefined,
+            },
+        };
+    }));
+    res.json(paginateList(items, items.length, 1, 100));
+});
+
+router.get('/api/application/users/:id', async (req: Request, res: Response) => {
+    const user = await db.queryOne<any>('SELECT * FROM users WHERE id = ?', [req.params.id]);
+    if (!user) {
+        res.status(404).json(formatApiError(404, 'NotFoundHttpException', 'User not found.'));
+        return;
+    }
+    res.json({ object: 'user', attributes: {
+        id: user.id, external_id: user.external_id || null, uuid: user.uuid, username: user.username,
+        email: user.email, first_name: user.name_first, last_name: user.name_last, language: user.language,
+        root_admin: Boolean(user.root_admin), '2fa': Boolean(user.use_totp),
+        created_at: toIso(user.created_at), updated_at: toIso(user.updated_at),
+    }});
+});
+
+router.get('/api/application/servers/:id', async (req: Request, res: Response) => {
+    const server = await db.queryOne<any>('SELECT * FROM servers WHERE id = ?', [req.params.id]);
+    if (!server) {
+        res.status(404).json(formatApiError(404, 'NotFoundHttpException', 'Server not found.'));
+        return;
+    }
+    res.json({ object: 'server', attributes: {
+        id: server.id, external_id: server.external_id || null, uuid: server.uuid, identifier: server.uuidShort,
+        name: server.name, description: server.description || '', suspended: server.status === 'suspended',
+        limits: { memory: server.memory, swap: server.swap, disk: server.disk, io: server.io, cpu: server.cpu },
+        feature_limits: { databases: server.database_limit, allocations: server.allocation_limit, backups: server.backup_limit },
+        user: server.owner_id, node: server.node_id, allocation: server.allocation_id, nest: server.nest_id,
+        egg: server.egg_id, created_at: toIso(server.created_at),
+    }});
+});
+
 router.post('/api/application/nodes', (_req: Request, res: Response) => {
     res.status(403).json(
         formatApiError(403, 'SingleNodeModeException', 'Multiple nodes are disabled in Single-Node Mode.')
