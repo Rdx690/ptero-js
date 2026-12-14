@@ -267,7 +267,8 @@ router.post('/auth/register', authLimiter, async (req: Request, res: Response) =
         );
         serverId = Number(created.insertId);
         if (!serverId) throw new Error('Server record could not be created.');
-        await db.execute('UPDATE allocations SET server_id = ? WHERE id = ? AND server_id IS NULL', [serverId, allocation.id]);
+        const claimed = await db.execute('UPDATE allocations SET server_id = ? WHERE id = ? AND server_id IS NULL', [serverId, allocation.id]);
+        if (claimed.affectedRows !== 1) throw new Error('The selected allocation was claimed by another registration. Please try again.');
         const variables = await db.query<any>('SELECT * FROM egg_variables WHERE egg_id = ?', [egg.id]);
         for (const variable of variables) {
             await db.execute('INSERT INTO server_variables (server_id, variable_id, variable_value) VALUES (?, ?, ?)',
