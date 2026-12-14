@@ -187,15 +187,15 @@ router.get('/auth/register', async (req: Request, res: Response) => {
     }
     const csrfToken = ensureCsrfCookie(req, res, true);
     res.setHeader('Cache-Control', 'no-store');
-    res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Create account</title><style>
-    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#101827;color:#e5edf7;font:15px system-ui;padding:20px}
-    main{width:min(440px,100%);background:#1b293b;border:1px solid #33465e;border-radius:18px;padding:26px;box-shadow:0 20px 70px #0006}
-    h1{margin:0 0 8px;font-size:26px}p{color:#aebdd0;margin:0 0 22px}.grid{display:grid;gap:13px}
-    label{display:grid;gap:6px;color:#cbd5e1;font-size:13px}input,select{width:100%;padding:12px;border:1px solid #40536b;border-radius:9px;background:#111d2d;color:white;font:inherit}
-    button{padding:13px;border:0;border-radius:9px;background:#3478f6;color:white;font-weight:700;font-size:15px;margin-top:8px}
+    res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Create account</title><link rel="stylesheet" href="/themes/pterodactyl/css/auth-vfx.css"><style>
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 12%,rgba(124,58,237,.25),transparent 42%),#070510;color:#f5edff;font:15px system-ui;padding:20px}
+    main{width:min(460px,100%);background:linear-gradient(145deg,rgba(31,20,49,.97),rgba(12,9,22,.98));border:1px solid rgba(192,132,252,.28);border-radius:20px;padding:26px;box-shadow:0 24px 80px #0008,0 0 35px rgba(147,51,234,.12)}
+    h1{margin:0 0 8px;font-size:26px;color:#f5edff;text-align:center}p{color:#c4b5d8;margin:0 0 22px;text-align:center}.brand{display:block;width:150px;max-width:60%;margin:0 auto 12px;filter:drop-shadow(0 0 20px rgba(168,85,247,.3))}.grid{display:grid;gap:13px}
+    label{display:grid;gap:6px;color:#cbd5e1;font-size:13px}input,select{width:100%;padding:12px;border:1px solid #40536b;border-radius:9px;background:#100b1b;color:#f5edff;font:inherit;border-color:rgba(192,132,252,.38)}
+    button{padding:13px;border:0;border-radius:9px;background:linear-gradient(110deg,#9333ea,#6d28d9 55%,#2563eb);color:white;font-weight:700;font-size:15px;margin-top:8px;box-shadow:0 8px 26px rgba(147,51,234,.25)}
     .error{color:#ffb4b4;background:#572b35;padding:10px;border-radius:8px;margin-bottom:12px}.small{font-size:12px;color:#9eafc4;margin-top:15px}
-    a{color:#80b5ff}
-    </style></head><body><main><h1>Create your account</h1><p>Register and get one free server.</p>
+    a{color:#d8b4fe}
+    </style></head><body><main><img class="brand" src="/assets/svgs/vfx-panel-logo.svg" alt="VFX Panel"><h1>Create your account</h1><p>Register and get one free server.</p>
     <form class="grid" method="post" action="/auth/register">
     <input type="hidden" name="_token" value="${csrfToken}">
     <label>Your name<input name="name" required maxlength="64" autocomplete="name"></label>
