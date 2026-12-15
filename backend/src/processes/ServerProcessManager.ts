@@ -620,8 +620,14 @@ process.exit(result.status === null ? 1 : result.status);
                 if (!launchArgs.length) throw new Error('Startup command is empty.');
                 executable = launchArgs.shift()!;
                 if (!['node', 'npm', 'npm.cmd', 'pnpm', 'yarn', 'pm2-runtime'].includes(path.basename(executable))) throw new Error('Node.js startup must use node, npm, pnpm, yarn, or pm2-runtime. For PM2 apps use `pm2 start FILE --name APP`; the panel converts it to foreground pm2-runtime automatically.');
-                if (!fs.existsSync(path.join(serverDir, startFile)) && !fs.existsSync(path.join(serverDir, 'package.json'))) {
-                    throw new Error(`Startup file not found: ${startFile}`);
+                const pm2Entry = path.basename(executable) === 'pm2-runtime' ? launchArgs[0] : undefined;
+                const requiredEntry = pm2Entry && !pm2Entry.startsWith('-') ? pm2Entry : startFile;
+                const resolvedEntry = path.resolve(serverDir, requiredEntry);
+                if (!resolvedEntry.startsWith(serverDir + path.sep)) {
+                    throw new Error('Startup file must be inside the server directory.');
+                }
+                if (!fs.existsSync(resolvedEntry) && !fs.existsSync(packagePath)) {
+                    throw new Error(`Startup file not found: ${requiredEntry}`);
                 }
             } else {
                 executable = process.env.PYTHON_BINARY || 'python3';
