@@ -20,8 +20,27 @@ export function normalizeNodePm2StartupArgs(args: string[]): string[] {
         throw new Error('PM2 startup requires a script or ecosystem file after pm2 start.');
     }
 
-    const forwarded = args.slice(3).filter((arg) => arg !== '--attach');
-    return ['pm2-runtime', script, ...forwarded];
+    // Do not require a separate PM2 daemon/runtime. The panel supervises this
+    // process directly; a PATH shim handles PM2 commands inside npm scripts.
+    const forwarded: string[] = [];
+    for (let i = 3; i < args.length; i++) {
+        const arg = args[i];
+        if (['--attach', '--watch', '--no-autorestart', '--autorestart'].includes(arg)) continue;
+        if (['--name', '-n', '--instances', '-i', '--max-memory-restart', '--log', '--output', '--error'].includes(arg)) {
+            i++;
+            continue;
+        }
+        if (arg.startsWith('--name=') || arg.startsWith('--instances=') || arg.startsWith('--max-memory-restart=')) continue;
+        if (arg === '--') {
+            forwarded.push(...args.slice(i + 1));
+            break;
+        }
+        forwarded.push(arg);
+    }
+    if (/^(ecosystem|process)\\.config\\./i.test(script)) {
+        throw new Error('PM2 ecosystem files need a foreground startup command. Set startup to the actual Node.js script file.');
+    }
+    return ['node', script, ...forwarded];
 }
 
 export function renderStartupCommand(template: string, variables: StartupVariables): string {
