@@ -421,19 +421,38 @@ if (/^(ecosystem|process)\\.config\\./i.test(file)) {
   process.exit(2);
 }
 const passthrough = [];
+const nodeArgs = [];
 for (let i = 2; i < args.length; i++) {
   const arg = args[i];
-  if (['--attach','--watch','--no-autorestart','--autorestart'].includes(arg)) continue;
-  if (['--name','-n','--instances','-i','--max-memory-restart','--log','--output','--error'].includes(arg)) { i++; continue; }
+  if (['--attach','--watch','--no-autorestart','--autorestart','--force','-f','--time','--merge-logs','--no-color'].includes(arg)) continue;
+  if (['--name','-n','--instances','-i','--max-memory-restart','--log','--output','--error','--restart-delay','--kill-timeout','--listen-timeout','--wait-ready','--interpreter'].includes(arg)) { i++; continue; }
+  if (arg === '--node-args') {
+    const value = args[++i] || '';
+    nodeArgs.push(...value.split(/\\s+/).filter(Boolean));
+    continue;
+  }
+  if (arg.startsWith('--node-args=')) {
+    nodeArgs.push(...arg.slice('--node-args='.length).split(/\\s+/).filter(Boolean));
+    continue;
+  }
   if (arg === '--') { passthrough.push(...args.slice(i + 1)); break; }
-  if (arg.startsWith('--name=') || arg.startsWith('--instances=') || arg.startsWith('--max-memory-restart=')) continue;
+  if (arg.startsWith('--name=') || arg.startsWith('--instances=') || arg.startsWith('--max-memory-restart=') || arg.startsWith('--restart-delay=')) continue;
   passthrough.push(arg);
 }
-const result = spawnSync(process.execPath, [file, ...passthrough], { stdio: 'inherit', env: process.env });
+const result = spawnSync(process.execPath, [...nodeArgs, file, ...passthrough], { stdio: 'inherit', env: process.env });
 if (result.error) { console.error(result.error.message); process.exit(127); }
 process.exit(result.status === null ? 1 : result.status);
 `;
-        for (const shim of [pm2Shim, pm2RuntimeShim]) {
+        // npm prepends node_modules/.bin ahead of inherited PATH for package
+        // scripts. Put the supervisor shim there too, or npm start bypasses it.
+        const projectBinDir = path.join(serverDir, 'node_modules', '.bin');
+        fs.mkdirSync(projectBinDir, { recursive: true });
+        for (const shim of [
+            pm2Shim,
+            pm2RuntimeShim,
+            path.join(projectBinDir, 'pm2'),
+            path.join(projectBinDir, 'pm2-runtime'),
+        ]) {
             fs.writeFileSync(shim, pm2Source, { mode: 0o755 });
             fs.chmodSync(shim, 0o755);
         }
