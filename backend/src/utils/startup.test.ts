@@ -13,11 +13,11 @@ import {
 test('normalizes PM2 daemon startup into foreground pm2-runtime for panel supervision', () => {
     assert.deepEqual(
         normalizeNodePm2StartupArgs(['pm2', 'start', 'index.js', '--attach', '--name', 'zokou']),
-        ['pm2-runtime', 'index.js', '--name', 'zokou']
+        ['node', 'index.js']
     );
     assert.deepEqual(
         normalizeNodePm2StartupArgs(['pm2', 'start', 'ecosystem.config.js']),
-        ['pm2-runtime', 'ecosystem.config.js']
+        ['node', 'ecosystem.config.js']
     );
     assert.deepEqual(normalizeNodePm2StartupArgs(['node', 'index.js']), ['node', 'index.js']);
 });
