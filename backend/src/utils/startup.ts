@@ -37,7 +37,7 @@ export function normalizeNodePm2StartupArgs(args: string[]): string[] {
         }
         forwarded.push(arg);
     }
-    if (/^(ecosystem|process)\\.config\\./i.test(script)) {
+    if (/^(ecosystem|process)\.config\./i.test(script)) {
         throw new Error('PM2 ecosystem files need a foreground startup command. Set startup to the actual Node.js script file.');
     }
     return ['node', script, ...forwarded];
