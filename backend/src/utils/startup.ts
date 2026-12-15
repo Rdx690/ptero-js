@@ -5,6 +5,25 @@ export interface StartupVariables {
     [key: string]: string | number | undefined;
 }
 
+/**
+ * Convert PM2's daemon-oriented startup syntax into pm2-runtime.
+ * The panel already supervises the child process, so a detached PM2 daemon
+ * causes stale process registrations and duplicate-start errors on restart.
+ */
+export function normalizeNodePm2StartupArgs(args: string[]): string[] {
+    if (args.length < 3 || !['pm2', 'pm2.cmd'].includes(args[0].toLowerCase()) || args[1] !== 'start') {
+        return args;
+    }
+
+    const script = args[2];
+    if (!script || script.startsWith('-')) {
+        throw new Error('PM2 startup requires a script or ecosystem file after pm2 start.');
+    }
+
+    const forwarded = args.slice(3).filter((arg) => arg !== '--attach');
+    return ['pm2-runtime', script, ...forwarded];
+}
+
 export function renderStartupCommand(template: string, variables: StartupVariables): string {
     return template.replace(/\{\{([A-Za-z0-9_.-]+)\}\}/g, (_match, key: string) => {
         const val = variables[key];
