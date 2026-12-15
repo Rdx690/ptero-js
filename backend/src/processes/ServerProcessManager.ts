@@ -510,6 +510,9 @@ process.exit(result.status === null ? 1 : result.status);
                 this.appendLog(server.uuid, managed, 'yarn.lock detected; npm will install from package.json (Yarn lockfile is not consumed by npm).', 'install output');
             }
             await this.runInstallCommand(server, managed, serverDir, process.env.NPM_BINARY || 'npm', args, 'Node.js dependency installation');
+            // npm install/ci may recreate node_modules/.bin. Reinstall the PM2
+            // shim after dependency installation so "npm/yarn start" resolves it.
+            this.ensureYarnCompatibilityShim(serverDir, server, managed);
             return;
         }
 
