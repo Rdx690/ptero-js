@@ -7,7 +7,7 @@ import { db } from '../database/connection';
 import { ensureJavaRuntime } from '../minecraft/java';
 import { installMinecraftServer, SupportedSoftware, writeEulaFile, writeServerProperties } from '../minecraft/software';
 import { logger } from '../utils/logger';
-import { buildSafeServerJavaArgs, parseCommandArgs, renderStartupCommand } from '../utils/startup';
+import { buildSafeServerJavaArgs, normalizeNodePm2StartupArgs, parseCommandArgs, renderStartupCommand } from '../utils/startup';
 
 export type ServerPowerState = 'offline' | 'starting' | 'running' | 'stopping';
 
@@ -616,10 +616,10 @@ process.exit(result.status === null ? 1 : result.status);
                 if (!fs.existsSync(packagePath) || !fs.existsSync(path.join(serverDir, 'node_modules'))) await this.installServer(serverId);
                 this.ensureYarnCompatibilityShim(serverDir, server, managed);
                 const rendered = renderStartupCommand(server.startup || 'npm start', vars);
-                launchArgs = parseCommandArgs(rendered);
+                launchArgs = normalizeNodePm2StartupArgs(parseCommandArgs(rendered));
                 if (!launchArgs.length) throw new Error('Startup command is empty.');
                 executable = launchArgs.shift()!;
-                if (!['node', 'npm', 'npm.cmd', 'pnpm', 'yarn'].includes(path.basename(executable))) throw new Error('Node.js startup must use node, npm, pnpm, or yarn.');
+                if (!['node', 'npm', 'npm.cmd', 'pnpm', 'yarn', 'pm2-runtime'].includes(path.basename(executable))) throw new Error('Node.js startup must use node, npm, pnpm, yarn, or pm2-runtime. For PM2 apps use `pm2 start FILE --name APP`; the panel converts it to foreground pm2-runtime automatically.');
                 if (!fs.existsSync(path.join(serverDir, startFile)) && !fs.existsSync(path.join(serverDir, 'package.json'))) {
                     throw new Error(`Startup file not found: ${startFile}`);
                 }
