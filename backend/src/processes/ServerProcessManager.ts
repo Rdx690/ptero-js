@@ -404,6 +404,39 @@ class ServerProcessManager {
     private ensureYarnCompatibilityShim(serverDir: string, server: any, managed: ManagedServer): void {
         const binDir = path.join(serverDir, '.panel-runtime', 'bin');
         fs.mkdirSync(binDir, { recursive: true });
+        const pm2Shim = path.join(binDir, 'pm2');
+        const pm2RuntimeShim = path.join(binDir, 'pm2-runtime');
+        const pm2Source = `#!/usr/bin/env node
+// PM2 compatibility shim: this panel supervises the foreground process itself.
+// Convert common "pm2 start FILE --name NAME --attach" scripts into "node FILE".
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+if (args[0] !== 'start' || !args[1] || args[1].startsWith('-')) {
+  console.error('This server uses panel process supervision. Use "pm2 start FILE --name APP --attach" or set startup to "node FILE".');
+  process.exit(2);
+}
+const file = args[1];
+if (/^(ecosystem|process)\\.config\\./i.test(file)) {
+  console.error('PM2 ecosystem files are not supported by the compatibility shim. Set APP_STARTUP to the actual script file or use a foreground Node.js command.');
+  process.exit(2);
+}
+const passthrough = [];
+for (let i = 2; i < args.length; i++) {
+  const arg = args[i];
+  if (['--attach','--watch','--no-autorestart','--autorestart'].includes(arg)) continue;
+  if (['--name','-n','--instances','-i','--max-memory-restart','--log','--output','--error'].includes(arg)) { i++; continue; }
+  if (arg === '--') { passthrough.push(...args.slice(i + 1)); break; }
+  if (arg.startsWith('--name=') || arg.startsWith('--instances=') || arg.startsWith('--max-memory-restart=')) continue;
+  passthrough.push(arg);
+}
+const result = spawnSync(process.execPath, [file, ...passthrough], { stdio: 'inherit', env: process.env });
+if (result.error) { console.error(result.error.message); process.exit(127); }
+process.exit(result.status === null ? 1 : result.status);
+`;
+        for (const shim of [pm2Shim, pm2RuntimeShim]) {
+            fs.writeFileSync(shim, pm2Source, { mode: 0o755 });
+            fs.chmodSync(shim, 0o755);
+        }
         const yarnShim = path.join(binDir, 'yarn');
         const source = `#!/usr/bin/env node
 const { spawnSync } = require('node:child_process');
@@ -429,7 +462,7 @@ process.exit(result.status === null ? 1 : result.status);
 `;
         fs.writeFileSync(yarnShim, source, { mode: 0o755 });
         fs.chmodSync(yarnShim, 0o755);
-        this.appendLog(server.uuid, managed, 'Yarn compatibility shim ready in .panel-runtime/bin (npm-backed).', 'install output');
+        this.appendLog(server.uuid, managed, 'Yarn/npm and PM2 foreground compatibility shims ready; the panel supervises the application process.', 'install output');
     }
 
     private async installGenericDependencies(
