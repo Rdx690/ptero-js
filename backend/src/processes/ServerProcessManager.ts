@@ -453,6 +453,14 @@ process.exit(result.status === null ? 1 : result.status);
             path.join(projectBinDir, 'pm2'),
             path.join(projectBinDir, 'pm2-runtime'),
         ]) {
+            // node_modules/.bin/pm2 is commonly a symlink to the real PM2 CLI.
+            // writeFileSync follows symlinks, leaving the daemon CLI active.
+            // Remove the link first so the panel shim truly replaces it.
+            try {
+                fs.rmSync(shim, { force: true });
+            } catch {
+                // A missing shim is expected on first boot.
+            }
             fs.writeFileSync(shim, pm2Source, { mode: 0o755 });
             fs.chmodSync(shim, 0o755);
         }
