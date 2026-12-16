@@ -4,8 +4,10 @@ cd "$SERVER_DIR"
 
 update_repository_if_requested
 
-requirements=${REQUIREMENTS_FILE:-requirements.txt}
-safe_relative_file "$requirements" || die 'REQUIREMENTS_FILE must be a safe relative path inside the server directory.'
+requirements=${REQUIREMENTS_FILE-requirements.txt}
+if [[ -n "$requirements" ]]; then
+    safe_relative_file "$requirements" || die 'REQUIREMENTS_FILE must be a safe relative path inside the server directory.'
+fi
 venv="$SERVER_DIR/.python-venv"
 if [[ ! -x "$venv/bin/python" ]]; then
     log 'Creating the per-server Python virtual environment.'
@@ -24,13 +26,26 @@ if [[ -n ${UNPY_PACKAGES:-} ]]; then
     log 'Removing requested pip packages from this server virtual environment.'
     "$python_bin" -m pip uninstall -y "${packages[@]}"
 fi
-if [[ -f "$requirements" ]]; then
+if [[ -n "$requirements" && -f "$requirements" ]]; then
     log "Installing dependencies from $requirements."
     "$python_bin" -m pip install -r "$requirements"
+elif [[ -n "$requirements" ]]; then
+    log "No $requirements file found; skipping requirements installation. Use PY_PACKAGES to install packages explicitly."
+else
+    log 'Requirements-file installation is disabled.'
 fi
 
 command=${APP_STARTUP:-auto}
-if [[ "$command" == auto ]]; then command="python ${PY_FILE:-main.py}"; fi
+if [[ "$command" == auto ]]; then
+    entry=${PY_FILE:-auto}
+    if [[ "$entry" == auto ]]; then
+        for candidate in main.py bot.py app.py run.py index.py; do
+            if [[ -f "$candidate" ]]; then entry="$candidate"; break; fi
+        done
+    fi
+    [[ "$entry" != auto ]] || die 'No Python entry file found. Set PY_FILE to your file name (for example bot.py or src/main.py).'
+    command="python $entry"
+fi
 [[ "$command" != *[!A-Za-z0-9_./:@+=,-\ ]* ]] || die 'APP_STARTUP contains unsupported shell characters; use a plain command with arguments only.'
 read -r -a argv <<< "$command"
 ((${#argv[@]} >= 2)) || die 'APP_STARTUP must be python FILE or python3 FILE.'

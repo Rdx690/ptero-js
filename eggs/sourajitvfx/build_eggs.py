@@ -172,7 +172,7 @@ def make_egg(*, name: str, description: str, runtime_script: str, images: dict[s
 def build() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     node_vars = common_variables() + [
-        variable("Main JavaScript file", "Safe relative path used by APP_STARTUP=auto when there is no package.json.", "MAIN_FILE", "index.js", "required|string"),
+        variable("Main JavaScript file", "Entry file used by APP_STARTUP=auto when package.json has no start script. Use auto to detect index.js, main.js, app.js, bot.js, server.js, or src/index.js; otherwise enter a relative path.", "MAIN_FILE", "auto", "required|string"),
         variable("Application startup", "auto, npm start, npm run SCRIPT, or node FILE [ARGS...]. No shell chains or arbitrary executables.", "APP_STARTUP", "auto", "required|string"),
         variable("Node arguments", "Optional plain arguments appended to direct node FILE startup.", "NODE_ARGS"),
         variable("npm install mode", "auto uses npm ci with package-lock.json, otherwise npm install; also supports ci, install, and none.", "NPM_INSTALL_MODE", "auto", "required|string"),
@@ -182,9 +182,9 @@ def build() -> None:
     ]
     node_images = {f"Node.js {v}": f"ghcr.io/pterodactyl/yolks:{tag}" for v, tag in [("18", "nodejs_18_debian"), ("20", "nodejs_20_debian"), ("22", "nodejs_22"), ("24", "nodejs_24")]}
     py_vars = common_variables() + [
-        variable("Python entry file", "Safe relative path to the Python entry file.", "PY_FILE", "main.py", "required|string"),
+        variable("Python entry file", "Use auto to detect main.py, bot.py, app.py, run.py, or index.py; otherwise enter a relative path such as src/bot.py.", "PY_FILE", "auto", "required|string"),
         variable("Application startup", "auto runs PY_FILE; custom forms are python FILE [ARGS...] or python3 FILE [ARGS...].", "APP_STARTUP", "auto", "required|string"),
-        variable("Requirements file", "Safe relative path to requirements file; blank disables requirements-file installation.", "REQUIREMENTS_FILE", "requirements.txt", "nullable|string"),
+        variable("Requirements file", "Optional relative path to a pip requirements file. If it does not exist, installation is skipped. Leave blank to disable this step; use PY_PACKAGES for explicit packages.", "REQUIREMENTS_FILE", "requirements.txt", "nullable|string"),
         variable("Additional pip packages", "Space-separated pip package specs.", "PY_PACKAGES"),
         variable("Remove pip packages", "Space-separated pip package names to uninstall from this server's venv.", "UNPY_PACKAGES"),
     ]

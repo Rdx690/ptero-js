@@ -15,9 +15,14 @@ import Input from '@/components/elements/Input';
 import setSelectedDockerImage from '@/api/server/setSelectedDockerImage';
 import InputSpinner from '@/components/elements/InputSpinner';
 import useFlash from '@/plugins/useFlash';
+import FlashMessageRender from '@/components/FlashMessageRender';
+import Button from '@/components/elements/Button';
+import updateStartupCommand from '@/api/server/updateStartupCommand';
 
 const StartupContainer = () => {
     const [loading, setLoading] = useState(false);
+    const [startupCommand, setStartupCommand] = useState('');
+    const [savingCommand, setSavingCommand] = useState(false);
     const { clearFlashes, clearAndAddHttpError } = useFlash();
 
     const uuid = ServerContext.useStoreState((state) => state.server.data!.uuid);
@@ -48,6 +53,23 @@ const StartupContainer = () => {
         // information.
         mutate();
     }, []);
+
+    useEffect(() => {
+        if (data) setStartupCommand(data.rawStartupCommand || data.invocation);
+    }, [data?.rawStartupCommand, data?.invocation]);
+
+    const saveStartupCommand = useCallback(async () => {
+        setSavingCommand(true);
+        clearFlashes('startup:command');
+        try {
+            await updateStartupCommand(uuid, startupCommand);
+            await mutate();
+        } catch (error) {
+            clearAndAddHttpError({ key: 'startup:command', error });
+        } finally {
+            setSavingCommand(false);
+        }
+    }, [uuid, startupCommand, mutate, clearFlashes, clearAndAddHttpError]);
 
     useDeepCompareEffect(() => {
         if (!data) return;
@@ -86,8 +108,22 @@ const StartupContainer = () => {
         <ServerContentBlock title={'Startup Settings'} showFlashKey={'startup:image'}>
             <div css={tw`md:flex`}>
                 <TitledGreyBox title={'Startup Command'} css={tw`flex-1`}>
+                    <FlashMessageRender byKey={'startup:command'} className='mb-2' />
                     <div css={tw`px-1 py-2`}>
-                        <p css={tw`font-mono bg-neutral-900 rounded py-2 px-4`}>{data.invocation}</p>
+                        <p css={tw`text-xs text-neutral-300 mb-2`}>Node.js and Python startup command. Changes are saved for future restarts.</p>
+                        <textarea
+                            value={startupCommand}
+                            onChange={(e) => setStartupCommand(e.currentTarget.value)}
+                            rows={3}
+                            maxLength={2000}
+                            spellCheck={false}
+                            css={tw`w-full font-mono text-sm bg-neutral-900 border border-neutral-600 rounded py-3 px-4 text-neutral-100 focus:border-primary-500 focus:outline-none resize-y`}
+                        />
+                        <div css={tw`flex justify-end mt-3`}>
+                            <Button onClick={saveStartupCommand} isLoading={savingCommand} disabled={savingCommand || !startupCommand.trim()}>
+                                Save & Apply
+                            </Button>
+                        </div>
                     </div>
                 </TitledGreyBox>
                 <TitledGreyBox title={'Docker Image'} css={tw`flex-1 lg:flex-none lg:w-1/3 mt-8 md:mt-0 md:ml-10`}>

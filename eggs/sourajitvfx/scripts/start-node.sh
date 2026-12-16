@@ -42,10 +42,17 @@ fi
 
 command=${APP_STARTUP:-auto}
 if [[ "$command" == auto ]]; then
-    if [[ -f package.json ]]; then
+    if [[ -f package.json ]] && node -e "process.exit(require('./package.json').scripts?.start ? 0 : 1)" >/dev/null 2>&1; then
         command='npm start'
     else
-        command="node ${MAIN_FILE:-index.js}"
+        entry=${MAIN_FILE:-auto}
+        if [[ "$entry" == auto ]]; then
+            for candidate in index.js main.js app.js bot.js server.js src/index.js; do
+                if [[ -f "$candidate" ]]; then entry="$candidate"; break; fi
+            done
+        fi
+        [[ "$entry" != auto ]] || die 'No Node.js entry file found. Set MAIN_FILE to your file name (for example bot.js or src/index.js), or add a start script to package.json.'
+        command="node $entry"
     fi
 fi
 [[ "$command" != *[!A-Za-z0-9_./:@+=,-\ ]* ]] || die 'APP_STARTUP contains unsupported shell characters; use a plain command with arguments only.'
@@ -61,6 +68,9 @@ case ${argv[0]} in
     node)
         safe_relative_file "${argv[1]:-${MAIN_FILE:-index.js}}" || die 'Node entry file must be a safe relative path inside the server directory.'
         [[ -f "$SERVER_DIR/${argv[1]:-${MAIN_FILE:-index.js}}" ]] || die "Node entry file not found: ${argv[1]:-${MAIN_FILE:-index.js}}"
+        ;;
+    pm2)
+        die 'Do not use the PM2 daemon inside a panel-managed server. Set APP_STARTUP to node FILE or npm start; the panel supervises the foreground process and handles restart/stop.'
         ;;
     *) die 'Allowed APP_STARTUP forms are auto, npm start, npm run SCRIPT, or node FILE [ARGS...].' ;;
 esac

@@ -7,7 +7,7 @@ import { db } from '../database/connection';
 import { ensureJavaRuntime } from '../minecraft/java';
 import { installMinecraftServer, SupportedSoftware, writeEulaFile, writeServerProperties } from '../minecraft/software';
 import { logger } from '../utils/logger';
-import { buildSafeServerJavaArgs, parseCommandArgs, renderStartupCommand } from '../utils/startup';
+import { buildSafeServerJavaArgs, normalizeNodePm2StartupArgs, parseCommandArgs, renderStartupCommand } from '../utils/startup';
 
 export type ServerPowerState = 'offline' | 'starting' | 'running' | 'stopping';
 
@@ -404,14 +404,80 @@ class ServerProcessManager {
     private ensureYarnCompatibilityShim(serverDir: string, server: any, managed: ManagedServer): void {
         const binDir = path.join(serverDir, '.panel-runtime', 'bin');
         fs.mkdirSync(binDir, { recursive: true });
+        const pm2Shim = path.join(binDir, 'pm2');
+        const pm2RuntimeShim = path.join(binDir, 'pm2-runtime');
+        const pm2Source = `#!/usr/bin/env node
+// PM2 compatibility shim: this panel supervises the foreground process itself.
+// Convert common "pm2 start FILE --name NAME --attach" scripts into "node FILE".
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+if (args[0] !== 'start' || !args[1] || args[1].startsWith('-')) {
+  console.error('This server uses panel process supervision. Use "pm2 start FILE --name APP --attach" or set startup to "node FILE".');
+  process.exit(2);
+}
+const file = args[1];
+if (/^(ecosystem|process)\\.config\\./i.test(file)) {
+  console.error('PM2 ecosystem files are not supported by the compatibility shim. Set APP_STARTUP to the actual script file or use a foreground Node.js command.');
+  process.exit(2);
+}
+const passthrough = [];
+const nodeArgs = [];
+for (let i = 2; i < args.length; i++) {
+  const arg = args[i];
+  if (['--attach','--watch','--no-autorestart','--autorestart','--force','-f','--time','--merge-logs','--no-color'].includes(arg)) continue;
+  if (['--name','-n','--instances','-i','--max-memory-restart','--log','--output','--error','--restart-delay','--kill-timeout','--listen-timeout','--wait-ready','--interpreter'].includes(arg)) { i++; continue; }
+  if (arg === '--node-args') {
+    const value = args[++i] || '';
+    nodeArgs.push(...value.split(/\\s+/).filter(Boolean));
+    continue;
+  }
+  if (arg.startsWith('--node-args=')) {
+    nodeArgs.push(...arg.slice('--node-args='.length).split(/\\s+/).filter(Boolean));
+    continue;
+  }
+  if (arg === '--') { passthrough.push(...args.slice(i + 1)); break; }
+  if (arg.startsWith('--name=') || arg.startsWith('--instances=') || arg.startsWith('--max-memory-restart=') || arg.startsWith('--restart-delay=')) continue;
+  passthrough.push(arg);
+}
+const result = spawnSync(process.execPath, [...nodeArgs, file, ...passthrough], { stdio: 'inherit', env: process.env });
+if (result.error) { console.error(result.error.message); process.exit(127); }
+process.exit(result.status === null ? 1 : result.status);
+`;
+        // npm prepends node_modules/.bin ahead of inherited PATH for package
+        // scripts. Put the supervisor shim there too, or npm start bypasses it.
+        const projectBinDir = path.join(serverDir, 'node_modules', '.bin');
+        fs.mkdirSync(projectBinDir, { recursive: true });
+        for (const shim of [
+            pm2Shim,
+            pm2RuntimeShim,
+            path.join(projectBinDir, 'pm2'),
+            path.join(projectBinDir, 'pm2-runtime'),
+        ]) {
+            // node_modules/.bin/pm2 is commonly a symlink to the real PM2 CLI.
+            // writeFileSync follows symlinks, leaving the daemon CLI active.
+            // Remove the link first so the panel shim truly replaces it.
+            try {
+                fs.rmSync(shim, { force: true });
+            } catch {
+                // A missing shim is expected on first boot.
+            }
+            fs.writeFileSync(shim, pm2Source, { mode: 0o755 });
+            fs.chmodSync(shim, 0o755);
+        }
         const yarnShim = path.join(binDir, 'yarn');
         const source = `#!/usr/bin/env node
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
-const filtered = args.filter((arg) => !['--frozen-lockfile', '--immutable', '--non-interactive', '--pure-lockfile'].includes(arg));
+// Yarn-only flags must not be forwarded to npm. The npm-backed shim must
+// apply the same peer-dependency policy as the panel's native Node installer.
+const filtered = args.filter((arg) => ![
+    '--frozen-lockfile', '--immutable', '--non-interactive', '--pure-lockfile', '--ignore-engines'
+].includes(arg));
 let npmArgs;
-if (filtered.length === 0 || filtered[0] === 'install') npmArgs = ['install', ...filtered.slice(1)];
-else if (filtered[0] === 'add') npmArgs = ['install', '--save', ...filtered.slice(1)];
+if (filtered.length === 0 || filtered[0] === 'install' || filtered[0] === 'ci') {
+    const command = filtered[0] === 'ci' ? 'ci' : 'install';
+    npmArgs = [command, '--legacy-peer-deps', ...filtered.slice(1)];
+} else if (filtered[0] === 'add') npmArgs = ['install', '--save', '--legacy-peer-deps', ...filtered.slice(1)];
 else if (filtered[0] === 'remove' || filtered[0] === 'uninstall') npmArgs = ['uninstall', ...filtered.slice(1)];
 else if (filtered[0] === 'run') npmArgs = ['run', ...filtered.slice(1)];
 else if (filtered[0] === '--version' || filtered[0] === '-v') { console.log('1.22.22-compatible npm shim'); process.exit(0); }
@@ -423,7 +489,7 @@ process.exit(result.status === null ? 1 : result.status);
 `;
         fs.writeFileSync(yarnShim, source, { mode: 0o755 });
         fs.chmodSync(yarnShim, 0o755);
-        this.appendLog(server.uuid, managed, 'Yarn compatibility shim ready in .panel-runtime/bin (npm-backed).', 'install output');
+        this.appendLog(server.uuid, managed, 'Yarn/npm and PM2 foreground compatibility shims ready; the panel supervises the application process.', 'install output');
     }
 
     private async installGenericDependencies(
@@ -446,29 +512,34 @@ process.exit(result.status === null ? 1 : result.status);
             this.ensureYarnCompatibilityShim(serverDir, server, managed);
             const packageLock = path.join(serverDir, 'package-lock.json');
             const args = packageLock && fs.existsSync(packageLock)
-                ? ['ci', '--no-audit', '--no-fund']
-                : ['install', '--no-audit', '--no-fund'];
+                ? ['ci', '--legacy-peer-deps', '--no-audit', '--no-fund']
+                : ['install', '--legacy-peer-deps', '--no-audit', '--no-fund'];
             if (fs.existsSync(path.join(serverDir, 'yarn.lock')) && !fs.existsSync(packageLock)) {
                 this.appendLog(server.uuid, managed, 'yarn.lock detected; npm will install from package.json (Yarn lockfile is not consumed by npm).', 'install output');
             }
             await this.runInstallCommand(server, managed, serverDir, process.env.NPM_BINARY || 'npm', args, 'Node.js dependency installation');
+            // npm install/ci may recreate node_modules/.bin. Reinstall the PM2
+            // shim after dependency installation so "npm/yarn start" resolves it.
+            this.ensureYarnCompatibilityShim(serverDir, server, managed);
             return;
         }
 
         const requirements = path.join(serverDir, 'requirements.txt');
-        if (!fs.existsSync(requirements)) {
-            this.appendLog(server.uuid, managed, 'No requirements.txt found; skipping Python dependency installation.', 'install output');
-            return;
-        }
         const python = process.env.PYTHON_BINARY || 'python3';
         const venvPython = path.join(serverDir, '.venv', 'bin', 'python');
+        // Always create an isolated per-server environment, even when the project
+        // has no requirements.txt yet. This lets users install bot packages safely.
         if (!fs.existsSync(venvPython)) {
             await this.runInstallCommand(server, managed, serverDir, python, ['-m', 'venv', '.venv'], 'Python virtual environment setup');
         }
         if (!fs.existsSync(venvPython)) {
-            throw new Error('Python virtual environment was not created. Install the OS python3-venv package and retry.');
+            throw new Error('Python virtual environment was not created. The host must provide Python 3 with venv support.');
         }
-        await this.runInstallCommand(server, managed, serverDir, venvPython, ['-m', 'pip', 'install', '-r', 'requirements.txt'], 'Python requirements installation');
+        if (fs.existsSync(requirements)) {
+            await this.runInstallCommand(server, managed, serverDir, venvPython, ['-m', 'pip', 'install', '-r', 'requirements.txt'], 'Python requirements installation');
+        } else {
+            this.appendLog(server.uuid, managed, 'No requirements.txt found; isolated Python environment is ready.', 'install output');
+        }
         const extraPackages = String(envMap.PYTHON_PACKAGES || '').trim();
         if (extraPackages) {
             const packages = parseCommandArgs(extraPackages);
@@ -608,12 +679,18 @@ process.exit(result.status === null ? 1 : result.status);
                 if (!fs.existsSync(packagePath) || !fs.existsSync(path.join(serverDir, 'node_modules'))) await this.installServer(serverId);
                 this.ensureYarnCompatibilityShim(serverDir, server, managed);
                 const rendered = renderStartupCommand(server.startup || 'npm start', vars);
-                launchArgs = parseCommandArgs(rendered);
+                launchArgs = normalizeNodePm2StartupArgs(parseCommandArgs(rendered));
                 if (!launchArgs.length) throw new Error('Startup command is empty.');
                 executable = launchArgs.shift()!;
-                if (!['node', 'npm', 'npm.cmd', 'pnpm', 'yarn'].includes(path.basename(executable))) throw new Error('Node.js startup must use node, npm, pnpm, or yarn.');
-                if (!fs.existsSync(path.join(serverDir, startFile)) && !fs.existsSync(path.join(serverDir, 'package.json'))) {
-                    throw new Error(`Startup file not found: ${startFile}`);
+                if (!['node', 'npm', 'npm.cmd', 'pnpm', 'yarn', 'pm2-runtime'].includes(path.basename(executable))) throw new Error('Node.js startup must use node, npm, pnpm, yarn, or pm2-runtime. For PM2 apps use `pm2 start FILE --name APP`; the panel converts it to foreground pm2-runtime automatically.');
+                const pm2Entry = path.basename(executable) === 'pm2-runtime' ? launchArgs[0] : undefined;
+                const requiredEntry = pm2Entry && !pm2Entry.startsWith('-') ? pm2Entry : startFile;
+                const resolvedEntry = path.resolve(serverDir, requiredEntry);
+                if (!resolvedEntry.startsWith(serverDir + path.sep)) {
+                    throw new Error('Startup file must be inside the server directory.');
+                }
+                if (!fs.existsSync(resolvedEntry) && !fs.existsSync(packagePath)) {
+                    throw new Error(`Startup file not found: ${requiredEntry}`);
                 }
             } else {
                 executable = process.env.PYTHON_BINARY || 'python3';
@@ -624,7 +701,7 @@ process.exit(result.status === null ? 1 : result.status);
                 if (!['python', 'python3', 'python3.10', 'python3.11', 'python3.12', 'python3.13'].includes(path.basename(executable))) throw new Error('Python startup must use python or python3.');
                 const requirementsPath = path.join(serverDir, 'requirements.txt');
                 const venvPython = path.join(serverDir, '.venv', 'bin', 'python');
-                if (!fs.existsSync(path.join(serverDir, String(envMap.STARTUP_FILE || 'main.py'))) || (fs.existsSync(requirementsPath) && !fs.existsSync(venvPython))) await this.installServer(serverId);
+                if (!fs.existsSync(path.join(serverDir, String(envMap.STARTUP_FILE || 'main.py'))) || !fs.existsSync(venvPython)) await this.installServer(serverId);
                 if (fs.existsSync(venvPython)) executable = venvPython;
             }
         } else {
@@ -665,6 +742,9 @@ process.exit(result.status === null ? 1 : result.status);
 
         const child = spawn(executable, launchArgs, {
             cwd: serverDir,
+            // Give each server its own POSIX process group. npm/PM2 and app
+            // descendants otherwise survive when only the wrapper PID is killed.
+            detached: process.platform !== 'win32',
             stdio: ['pipe', 'pipe', 'pipe'],
             env: {
                 ...envMap,
@@ -793,6 +873,38 @@ process.exit(result.status === null ? 1 : result.status);
         });
     }
 
+    private signalServerProcess(managed: ManagedServer, signal: NodeJS.Signals): boolean {
+        const child = managed.process;
+        if (!child || !child.pid) return false;
+        try {
+            if (process.platform !== 'win32') {
+                // Negative PID targets the isolated process group, including npm,
+                // PM2 and the actual application process spawned beneath it.
+                process.kill(-child.pid, signal);
+            } else {
+                child.kill(signal);
+            }
+            return true;
+        } catch (err) {
+            const code = (err as NodeJS.ErrnoException).code;
+            if (code === 'ESRCH') return false;
+            // Fall back to the direct child if group signalling is unavailable.
+            try {
+                return child.kill(signal);
+            } catch {
+                return false;
+            }
+        }
+    }
+
+    private async waitForProcessExit(managed: ManagedServer, timeoutMs: number): Promise<boolean> {
+        const started = Date.now();
+        while (managed.process && Date.now() - started < timeoutMs) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        return !managed.process;
+    }
+
     async stopServer(serverId: number, forceKill = false): Promise<void> {
         const { server } = await this.loadServerContext(serverId);
         const managed = this.servers.get(server.uuid);
@@ -809,7 +921,9 @@ process.exit(result.status === null ? 1 : result.status);
         this.emit(server.uuid, 'status', 'stopping');
 
         if (forceKill) {
-            managed.process.kill('SIGKILL');
+            this.appendLog(server.uuid, managed, 'Force-killing the complete server process group...', 'daemon message');
+            this.signalServerProcess(managed, 'SIGKILL');
+            await this.waitForProcessExit(managed, 5000);
             return;
         }
 
@@ -827,13 +941,14 @@ process.exit(result.status === null ? 1 : result.status);
                 'Sending SIGTERM to application for graceful shutdown...',
                 'daemon message'
             );
-            managed.process.kill('SIGTERM');
+            this.signalServerProcess(managed, 'SIGTERM');
             managed.stopTimer = setTimeout(() => {
                 if (managed.process) {
-                    this.appendLog(server.uuid, managed, 'Application did not exit after SIGTERM; sending SIGKILL...', 'daemon message');
-                    managed.process.kill('SIGKILL');
+                    this.appendLog(server.uuid, managed, 'Application process group did not exit after SIGTERM; sending SIGKILL...', 'daemon message');
+                    this.signalServerProcess(managed, 'SIGKILL');
                 }
             }, 10_000);
+            await this.waitForProcessExit(managed, 15_000);
             return;
         }
 
@@ -850,10 +965,10 @@ process.exit(result.status === null ? 1 : result.status);
         managed.stopTimer = setTimeout(() => {
             if (managed.process) {
                 this.appendLog(server.uuid, managed, 'Graceful stop timed out; sending SIGTERM...', 'daemon message');
-                managed.process.kill('SIGTERM');
+                this.signalServerProcess(managed, 'SIGTERM');
                 setTimeout(() => {
                     if (managed.process) {
-                        managed.process.kill('SIGKILL');
+                        this.signalServerProcess(managed, 'SIGKILL');
                     }
                 }, 5000);
             }

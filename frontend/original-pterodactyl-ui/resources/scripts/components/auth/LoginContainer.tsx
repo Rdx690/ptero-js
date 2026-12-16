@@ -99,13 +99,19 @@ const LoginContainer = ({ history }: RouteComponentProps) => {
                             }}
                         />
                     )}
-                    <div css={tw`mt-6 text-center`}>
+                    <div css={tw`mt-6 flex flex-col items-center gap-3 text-center`}>
                         <Link
                             to={'/auth/password'}
                             css={tw`text-xs text-neutral-500 tracking-wide no-underline uppercase hover:text-neutral-600`}
                         >
                             Forgot password?
                         </Link>
+                        <a
+                            href={'/auth/register'}
+                            css={tw`text-xs text-primary-500 tracking-wide no-underline uppercase hover:text-primary-400`}
+                        >
+                            Create a new account
+                        </a>
                     </div>
                 </LoginFormContainer>
             )}

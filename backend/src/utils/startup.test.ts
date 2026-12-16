@@ -2,12 +2,25 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
     buildJavaLaunchArgs,
+    normalizeNodePm2StartupArgs,
     buildSafeServerJavaArgs,
     buildServerStartupCommand,
     parseCommandArgs,
     renderStartupCommand,
     validateEggVariableValue,
 } from './startup';
+
+test('normalizes PM2 daemon startup into a foreground Node process for panel supervision', () => {
+    assert.deepEqual(
+        normalizeNodePm2StartupArgs(['pm2', 'start', 'index.js', '--attach', '--name', 'zokou']),
+        ['node', 'index.js']
+    );
+    assert.throws(
+        () => normalizeNodePm2StartupArgs(['pm2', 'start', 'ecosystem.config.js']),
+        /PM2 ecosystem files need a foreground startup command/
+    );
+    assert.deepEqual(normalizeNodePm2StartupArgs(['node', 'index.js']), ['node', 'index.js']);
+});
 
 test('renderStartupCommand substitutes variables cleanly', () => {
     const cmd = renderStartupCommand('java -Xmx{{SERVER_MEMORY}}M -jar {{SERVER_JARFILE}} nogui', {
